@@ -1,7 +1,13 @@
+from fnmatch import fnmatch
+
 from prowler.lib.check.models import Check, Check_Report_AWS
 from prowler.providers.aws.services.iam.iam_client import iam_client
 
-ASSUME_ROLE_ACTIONS = {"sts:assumerole", "sts:*", "*"}
+# The action this check cares about. A statement's Action is itself the glob
+# ("sts:Assume*", "sts:*", "*" all grant it), so the policy value is matched as
+# the pattern and this as the subject - not the other way round, which would
+# make a literal "*" pattern swallow every unrelated action.
+ASSUME_ROLE_ACTION = "sts:assumerole"
 
 # Conditions that already bind a cross-account trust to callers the account
 # controls, so a missing sts:ExternalId is not exploitable on its own.
@@ -11,6 +17,22 @@ MITIGATING_CONDITION_KEYS = {
     "aws:principalorgpaths",
     "aws:multifactorauthpresent",
 }
+
+# Operators that pin a condition key to a value. Negated and "IfExists" forms
+# are excluded: StringNotEquals on sts:ExternalId is satisfied by every caller
+# that does not send the excluded value, which is the opposite of a restriction.
+BINDING_STRING_OPERATORS = {
+    "stringequals",
+    "stringequalsignorecase",
+    "stringlike",
+    "arnequals",
+    "arnlike",
+}
+
+# Service-linked roles live under this path and the account cannot edit them.
+# Matching the path rather than the bare name avoids skipping a customer role
+# merely called something like "aws-service-role-mirror".
+SERVICE_LINKED_ROLE_PATH = "/aws-service-role/"
 
 
 def _as_list(value):
@@ -34,7 +56,7 @@ def _as_statements(policy):
 
 def _allows_assume_role(statement):
     return any(
-        action.lower() in ASSUME_ROLE_ACTIONS
+        fnmatch(ASSUME_ROLE_ACTION, action.lower())
         for action in _as_list(statement.get("Action"))
     )
 
@@ -62,7 +84,7 @@ def _external_accounts(statement, audited_account):
     principal = statement.get("Principal")
 
     if not isinstance(principal, dict):
-        return []
+        return set()
 
     accounts = set()
 
@@ -75,13 +97,39 @@ def _external_accounts(statement, audited_account):
     return accounts
 
 
+def _binds_caller(operator, condition_key, value):
+    """Whether this one condition actually narrows who may assume the role.
+
+    Key presence is not enough: an sts:ExternalId of "*", a negated operator, or
+    aws:MultiFactorAuthPresent of "false" are all satisfiable by any caller.
+    """
+    operator = operator.lower()
+    values = _as_list(value) or ([str(value)] if isinstance(value, (bool, int)) else [])
+
+    if not values:
+        return False
+
+    if condition_key == "aws:multifactorauthpresent":
+        return operator == "bool" and all(
+            item.strip().lower() == "true" for item in values
+        )
+
+    if operator not in BINDING_STRING_OPERATORS:
+        return False
+
+    return all(item and "*" not in item for item in values)
+
+
 def _has_mitigating_condition(statement):
-    for condition_values in (statement.get("Condition") or {}).values():
-        if isinstance(condition_values, dict) and any(
-            condition_key.lower() in MITIGATING_CONDITION_KEYS
-            for condition_key in condition_values
-        ):
-            return True
+    for operator, condition_values in (statement.get("Condition") or {}).items():
+        if not isinstance(condition_values, dict):
+            continue
+
+        for condition_key, value in condition_values.items():
+            if condition_key.lower() in MITIGATING_CONDITION_KEYS and _binds_caller(
+                operator, condition_key.lower(), value
+            ):
+                return True
 
     return False
 
@@ -91,8 +139,7 @@ class iam_role_cross_account_trust_requires_external_id(Check):
         findings = []
 
         for role in iam_client.roles or []:
-            # Service-linked role trust policies cannot be edited by the account.
-            if "aws-service-role" in role.arn:
+            if SERVICE_LINKED_ROLE_PATH in role.arn:
                 continue
 
             unprotected_accounts = set()
