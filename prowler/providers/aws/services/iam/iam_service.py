@@ -133,9 +133,6 @@ class IAM(AWSService):
                                 arn=role["Arn"],
                                 assume_role_policy=role["AssumeRolePolicyDocument"],
                                 is_service_role=is_service_role(role),
-                                max_session_duration=role.get(
-                                    "MaxSessionDuration", 3600
-                                ),
                             )
                         )
         except ClientError as error:
@@ -1140,9 +1137,6 @@ class Role(BaseModel):
     arn: str
     assume_role_policy: dict
     is_service_role: bool
-    # AWS defaults a role to a 1-hour maximum session duration, so a role listed
-    # without the field is treated as using that default.
-    max_session_duration: int = 3600
     attached_policies: list[dict] = []
     inline_policies: list[str] = []
     tags: Optional[list]
