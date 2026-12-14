@@ -29,7 +29,7 @@
     },
     "Recommendation": {
       "Text": "Gate every third-party cross-account trust with an `sts:ExternalId` condition using a value the third party supplies and treats as a secret. For trusts inside your own organization, `aws:PrincipalOrgID` is the stronger control; for human cross-account access, require `aws:MultiFactorAuthPresent`. Avoid trusting a whole account (`:root`) when a specific role ARN will do.",
-      "Url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-user_externalid.html"
+      "Url": ""
     }
   },
   "Categories": [

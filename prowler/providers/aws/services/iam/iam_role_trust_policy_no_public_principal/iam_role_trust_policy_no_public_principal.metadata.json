@@ -30,7 +30,7 @@
     },
     "Recommendation": {
       "Text": "Name the exact principals a role trusts and apply **least privilege** to its trust policy as well as its permissions. Where a wildcard principal is unavoidable, such as OIDC or SAML federation, always pin it with conditions on the subject, audience, or `aws:PrincipalOrgID`. Audit CloudTrail `AssumeRole` events for any role that has been publicly assumable.",
-      "Url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html"
+      "Url": ""
     }
   },
   "Categories": [

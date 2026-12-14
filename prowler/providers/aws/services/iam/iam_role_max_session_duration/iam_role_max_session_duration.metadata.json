@@ -28,7 +28,7 @@
     },
     "Recommendation": {
       "Text": "Set `MaxSessionDuration` to the shortest window the role's workflow tolerates - 1 hour suits human and CI access, and long-running jobs should refresh credentials rather than hold a 12-hour session. Reserve longer durations for roles that genuinely need them and review them regularly.",
-      "Url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use.html#id_roles_use_view-role-max-session"
+      "Url": ""
     }
   },
   "Categories": [
