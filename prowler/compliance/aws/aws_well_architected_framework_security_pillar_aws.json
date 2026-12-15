@@ -212,7 +212,8 @@
         }
       ],
       "Checks": [
-        "iam_rotate_access_key_90_days"
+        "iam_rotate_access_key_90_days",
+        "iam_role_max_session_duration"
       ]
     },
     {
@@ -497,7 +498,9 @@
         "sqs_queues_not_publicly_accessible",
         "ssm_documents_set_as_public",
         "ec2_securitygroup_allow_wide_open_public_ipv4",
-        "ec2_ami_public"
+        "ec2_ami_public",
+        "iam_role_trust_policy_no_public_principal",
+        "iam_role_cross_account_trust_requires_external_id"
       ]
     },
     {

@@ -1,0 +1,40 @@
+{
+  "Provider": "aws",
+  "CheckID": "iam_role_max_session_duration",
+  "CheckTitle": "IAM role limits its maximum session duration",
+  "CheckType": [
+    "Software and Configuration Checks/AWS Security Best Practices"
+  ],
+  "ServiceName": "iam",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "arn:partition:iam::account-id:role/role-name",
+  "Severity": "low",
+  "ResourceType": "AwsIamRole",
+  "ResourceGroup": "IAM",
+  "Description": "**IAM roles** cap how long a single `sts:AssumeRole` session stays valid through `MaxSessionDuration`, keeping temporary credentials short-lived.",
+  "Risk": "A long `MaxSessionDuration` keeps **temporary credentials** valid for hours after they are issued.\nStolen session credentials therefore stay usable long after the compromise, and revoking access requires an explicit session-revocation policy rather than simply waiting for expiry.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use.html#id_roles_use_view-role-max-session",
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_manage_modify.html",
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_manage-revoke.html"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "aws iam update-role --role-name <example_resource_name> --max-session-duration 3600",
+      "NativeIaC": "```yaml\n# CloudFormation: IAM role with a bounded session duration\nResources:\n  <example_resource_name>:\n    Type: AWS::IAM::Role\n    Properties:\n      MaxSessionDuration: 3600  # CRITICAL: caps temporary credentials at 1 hour\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              AWS: arn:aws:iam::<ACCOUNT_ID>:root\n            Action: sts:AssumeRole\n```",
+      "Other": "1. In the AWS console, go to IAM > Roles\n2. Open <example_resource_name> and select the Summary panel\n3. Click Edit next to \"Maximum session duration\"\n4. Set the value to 1 hour (or the shortest duration the role's workflow allows)\n5. Save changes\n6. Re-run the check to confirm the role now limits its session duration",
+      "Terraform": "```hcl\n# IAM role with a bounded session duration\nresource \"aws_iam_role\" \"<example_resource_name>\" {\n  name = \"<example_resource_name>\"\n\n  # CRITICAL: caps temporary credentials at 1 hour\n  max_session_duration = 3600\n\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect    = \"Allow\"\n        Principal = { AWS = \"arn:aws:iam::<ACCOUNT_ID>:root\" }\n        Action    = \"sts:AssumeRole\"\n      }\n    ]\n  })\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `MaxSessionDuration` to the shortest window the role's workflow tolerates - 1 hour suits human and CI access, and long-running jobs should refresh credentials rather than hold a 12-hour session. Reserve longer durations for roles that genuinely need them and review them regularly.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "The threshold is configurable with `max_role_session_duration_seconds` in the audit configuration (default 3600 seconds). Service-linked roles are skipped because their session duration cannot be changed."
+}

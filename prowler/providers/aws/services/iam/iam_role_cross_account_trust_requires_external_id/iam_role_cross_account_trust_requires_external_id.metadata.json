@@ -1,0 +1,45 @@
+{
+  "Provider": "aws",
+  "CheckID": "iam_role_cross_account_trust_requires_external_id",
+  "CheckTitle": "IAM role cross-account trust requires an external ID",
+  "CheckType": [
+    "Software and Configuration Checks/AWS Security Best Practices",
+    "TTPs/Privilege Escalation"
+  ],
+  "ServiceName": "iam",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "arn:partition:iam::account-id:role/role-name",
+  "Severity": "medium",
+  "ResourceType": "AwsIamRole",
+  "ResourceGroup": "IAM",
+  "Description": "**IAM roles** that trust a **third-party AWS account** require an `sts:ExternalId` condition (or an equivalent organization or MFA condition) so only the intended caller can assume them.",
+  "Risk": "A cross-account trust with no `sts:ExternalId` can be assumed by **anyone in the trusted account** who knows the role ARN, not just the intended integration.\nThis is the **confused deputy** problem: a vendor's other customers, or any principal that vendor grants `sts:AssumeRole`, can reach into this account, impacting **confidentiality** and **integrity**.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-user_externalid.html",
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html",
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-principalorgid"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "aws iam update-assume-role-policy --role-name <example_resource_name> --policy-document '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::<TRUSTED_ACCOUNT_ID>:root\"},\"Action\":\"sts:AssumeRole\",\"Condition\":{\"StringEquals\":{\"sts:ExternalId\":\"<EXTERNAL_ID>\"}}}]}'",
+      "NativeIaC": "```yaml\n# CloudFormation: cross-account IAM role gated by an external ID\nResources:\n  <example_resource_name>:\n    Type: AWS::IAM::Role\n    Properties:\n      AssumeRolePolicyDocument:\n        Version: '2012-10-17'\n        Statement:\n          - Effect: Allow\n            Principal:\n              AWS: arn:aws:iam::<TRUSTED_ACCOUNT_ID>:root\n            Action: sts:AssumeRole\n            Condition:\n              StringEquals:\n                sts:ExternalId: <EXTERNAL_ID>  # CRITICAL: only the intended caller can assume this role\n```",
+      "Other": "1. Obtain the external ID from the third party that assumes this role (never let them choose a guessable value)\n2. In the AWS console, go to IAM > Roles\n3. Open <example_resource_name> and select the Trust relationships tab\n4. Click Edit trust policy\n5. In the statement trusting the external account, add a Condition block:\n   - StringEquals: sts:ExternalId = <EXTERNAL_ID>\n6. Save changes, then confirm the third party can still assume the role\n7. Re-run the check to confirm the trust is now gated",
+      "Terraform": "```hcl\n# Cross-account IAM role gated by an external ID\nresource \"aws_iam_role\" \"<example_resource_name>\" {\n  name = \"<example_resource_name>\"\n\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect    = \"Allow\"\n        Principal = { AWS = \"arn:aws:iam::<TRUSTED_ACCOUNT_ID>:root\" }\n        Action    = \"sts:AssumeRole\"\n        # CRITICAL: only the intended caller can assume this role\n        Condition = {\n          StringEquals = { \"sts:ExternalId\" = \"<EXTERNAL_ID>\" }\n        }\n      }\n    ]\n  })\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Gate every third-party cross-account trust with an `sts:ExternalId` condition using a value the third party supplies and treats as a secret. For trusts inside your own organization, `aws:PrincipalOrgID` is the stronger control; for human cross-account access, require `aws:MultiFactorAuthPresent`. Avoid trusting a whole account (`:root`) when a specific role ARN will do.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access",
+    "trust-boundaries"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [
+    "iam_role_cross_service_confused_deputy_prevention",
+    "iam_role_trust_policy_no_public_principal"
+  ],
+  "Notes": "Only concrete external account ids are reported. Wildcard principals are covered by iam_role_trust_policy_no_public_principal, and service-principal trusts by iam_role_cross_service_confused_deputy_prevention."
+}
