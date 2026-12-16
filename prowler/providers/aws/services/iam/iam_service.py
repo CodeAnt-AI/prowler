@@ -685,6 +685,12 @@ class IAM(AWSService):
         return policies
 
     def _get_policy_version(self, policy):
+        # A policy whose document could not be read is dropped rather than left
+        # with document=None: the policy checks read the document as empty and
+        # would report PASS for a policy nobody has actually seen. Reporting
+        # nothing for it is the honest outcome. Running one call per policy
+        # across the pool also makes throttling likelier than the old serial
+        # loop did, so this failure is no longer merely theoretical.
         try:
             policy_version = self.client.get_policy_version(
                 PolicyArn=policy.arn, VersionId=policy.version_id
@@ -699,10 +705,14 @@ class IAM(AWSService):
                 logger.error(
                     f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
                 )
+
+            self.policies.pop(policy.arn, None)
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
+
+            self.policies.pop(policy.arn, None)
 
     def _list_saml_providers(self):
         logger.info("IAM - List SAML Providers...")
@@ -810,6 +820,19 @@ class IAM(AWSService):
                 response = self.client.get_service_last_accessed_details(
                     JobId=details["JobId"]
                 )
+
+            # A FAILED job carries no ServicesLastAccessed. Storing {} for it
+            # would read as "this user has accessed nothing", so the
+            # temporary-credentials check would PASS a user whose usage is in
+            # fact unknown. Leave the user out instead, as the role path does.
+            if response["JobStatus"] != "COMPLETED":
+                logger.warning(
+                    f"{self.region} -- Service last accessed job for user "
+                    f"{user.name} ended as {response['JobStatus']}"
+                )
+
+                return
+
             self.last_accessed_services[(user.name, user.arn)] = response.get(
                 "ServicesLastAccessed", {}
             )
