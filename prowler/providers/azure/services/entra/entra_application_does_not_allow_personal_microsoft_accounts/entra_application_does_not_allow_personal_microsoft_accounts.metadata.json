@@ -1,0 +1,39 @@
+{
+  "Provider": "azure",
+  "CheckID": "entra_application_does_not_allow_personal_microsoft_accounts",
+  "CheckTitle": "Application accepts sign-ins only from organizational accounts",
+  "CheckType": [],
+  "ServiceName": "entra",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "medium",
+  "ResourceType": "Microsoft.Entra/applications",
+  "ResourceGroup": "IAM",
+  "Description": "An application registration's `signInAudience` decides who may authenticate to it. `AzureADandPersonalMicrosoftAccount` and `PersonalMicrosoftAccount` admit consumer Microsoft accounts, which no directory administrator governs, alongside or instead of organizational accounts.",
+  "Risk": "A consumer account is **outside every directory control** the tenant relies on: no conditional access, no MFA enforcement, no lifecycle, no revocation when someone leaves.\nAnyone on the internet can create one in minutes, so the application's sign-in surface is effectively open and authorization rests entirely on the app's own checks.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/entra/identity-platform/supported-accounts-validation",
+    "https://learn.microsoft.com/en-us/entra/identity-platform/howto-modify-supported-accounts",
+    "https://learn.microsoft.com/en-us/entra/identity-platform/single-and-multi-tenant-apps"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az ad app update --id <example_resource_id> --sign-in-audience AzureADMyOrg",
+      "NativeIaC": "",
+      "Other": "1. Sign in to the Microsoft Entra admin center\n2. Go to Applications > App registrations and open <example_resource_name>\n3. Open Authentication and find \"Supported account types\"\n4. Select \"Accounts in this organizational directory only\", or \"Accounts in any organizational directory\" if the app is genuinely multi-tenant\n5. Save, then confirm no legitimate consumer-account users are left without access",
+      "Terraform": "```hcl\nresource \"azuread_application\" \"<example_resource_name>\" {\n  display_name = \"<example_resource_name>\"\n\n  # CRITICAL: excludes consumer Microsoft accounts from the sign-in audience\n  sign_in_audience = \"AzureADMyOrg\"\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `signInAudience` to `AzureADMyOrg` for internal applications, or `AzureADMultipleOrgs` where the application is genuinely sold to other organizations - both keep the audience inside directories an administrator governs. Reserve the personal-account audiences for consumer products, and in those cases carry the authorization in the application itself rather than in the directory.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access",
+    "trust-boundaries"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "AzureADMultipleOrgs passes: a multi-tenant business application still limits sign-in to organizational tenants."
+}

@@ -5,13 +5,16 @@ from uuid import uuid4
 
 from prowler.providers.azure.models import AzureIdentityInfo
 from prowler.providers.azure.services.entra.entra_service import (
+    Application,
     AuthorizationPolicy,
     ConditionalAccessPolicy,
     DirectoryRole,
     Entra,
+    FederatedIdentityCredential,
     GroupSetting,
     NamedLocation,
     SecurityDefault,
+    SignInFrequency,
     User,
 )
 from tests.providers.azure.azure_fixtures import DOMAIN, set_mocked_azure_provider
@@ -97,6 +100,34 @@ async def mock_entra_get_conditional_access_policy(_):
                     "exclude": [],
                 },
                 access_controls={"grant": ["MFA", "compliantDevice"], "block": []},
+                sign_in_frequency=SignInFrequency(
+                    is_enabled=True,
+                    frequency_interval="timeBased",
+                    value=12,
+                    type="hours",
+                ),
+            )
+        }
+    }
+
+
+async def mock_entra_get_applications(_):
+    return {
+        DOMAIN: {
+            "id-app-1": Application(
+                id="id-app-1",
+                app_id="app-id-1",
+                name="Test App",
+                sign_in_audience="AzureADMyOrg",
+                federated_identity_credentials=[
+                    FederatedIdentityCredential(
+                        id="id-credential-1",
+                        name="github",
+                        issuer="https://token.actions.githubusercontent.com",
+                        subject="repo:my-org/my-repo:ref:refs/heads/main",
+                        audiences=["api://AzureADTokenExchange"],
+                    )
+                ],
             )
         }
     }
@@ -129,6 +160,10 @@ async def mock_entra_get_conditional_access_policy(_):
 @patch(
     "prowler.providers.azure.services.entra.entra_service.Entra._get_conditional_access_policy",
     new=mock_entra_get_conditional_access_policy,
+)
+@patch(
+    "prowler.providers.azure.services.entra.entra_service.Entra._get_applications",
+    new=mock_entra_get_applications,
 )
 class Test_Entra_Service:
     def test_get_client(self):
@@ -191,6 +226,29 @@ class Test_Entra_Service:
             len(entra_client.directory_roles[DOMAIN]["GlobalAdministrator"].members)
             == 0
         )
+
+    def test_get_applications(self):
+        entra_client = Entra(set_mocked_azure_provider())
+        application = entra_client.applications[DOMAIN]["id-app-1"]
+
+        assert application.name == "Test App"
+        assert application.sign_in_audience == "AzureADMyOrg"
+        assert len(application.federated_identity_credentials) == 1
+        assert (
+            application.federated_identity_credentials[0].subject
+            == "repo:my-org/my-repo:ref:refs/heads/main"
+        )
+        assert (
+            application.federated_identity_credentials[0].claims_matching_expression
+            == ""
+        )
+
+    def test_conditional_access_policy_sign_in_frequency(self):
+        entra_client = Entra(set_mocked_azure_provider())
+        policy = entra_client.conditional_access_policy[DOMAIN]["id-1"]
+
+        assert policy.sign_in_frequency.is_enabled
+        assert policy.sign_in_frequency.hours() == 12
 
     def test_get_conditional_access_policy(self):
         entra_client = Entra(set_mocked_azure_provider())

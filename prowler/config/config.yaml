@@ -441,6 +441,10 @@ aws:
 
 # Azure Configuration
 azure:
+  # azure.entra_conditional_access_policy_requires_sign_in_frequency --> longest
+  # session, in hours, a conditional access policy may allow before re-authentication
+  max_sign_in_frequency_hours: 24
+
   # Azure Network Configuration
   # azure.network_public_ip_shodan
   # TODO: create common config
