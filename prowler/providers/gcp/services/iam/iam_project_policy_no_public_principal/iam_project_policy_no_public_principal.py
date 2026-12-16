@@ -51,9 +51,14 @@ class iam_project_policy_no_public_principal(Check):
             if project_id in public_projects:
                 continue
 
+            # Indexing projects[project_id] would raise KeyError for a project
+            # that is in project_ids but missing from the projects map, and a
+            # check that raises reports nothing at all - so one absent entry
+            # would cost every project its finding, not just this one.
             report = Check_Report_GCP(
                 metadata=self.metadata(),
-                resource=cloudresourcemanager_client.projects[project_id],
+                resource=cloudresourcemanager_client.projects.get(project_id) or {},
+                resource_id=project_id,
                 project_id=project_id,
                 location=cloudresourcemanager_client.region,
             )

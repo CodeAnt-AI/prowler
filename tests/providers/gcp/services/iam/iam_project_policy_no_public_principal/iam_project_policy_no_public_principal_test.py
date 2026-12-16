@@ -6,25 +6,29 @@ from tests.providers.gcp.gcp_fixtures import GCP_PROJECT_ID, set_mocked_gcp_prov
 CHECK_PATH = "prowler.providers.gcp.services.iam.iam_project_policy_no_public_principal.iam_project_policy_no_public_principal"
 
 
-def mocked_client(bindings):
+def mocked_client(bindings, projects=None):
     cloudresourcemanager_client = mock.MagicMock()
     cloudresourcemanager_client.bindings = bindings
     cloudresourcemanager_client.project_ids = [GCP_PROJECT_ID]
     cloudresourcemanager_client.region = "global"
-    cloudresourcemanager_client.projects = {
-        GCP_PROJECT_ID: GCPProject(
-            id=GCP_PROJECT_ID,
-            number="123456789012",
-            name="test",
-            labels={},
-            lifecycle_state="ACTIVE",
-        )
-    }
+    cloudresourcemanager_client.projects = (
+        {
+            GCP_PROJECT_ID: GCPProject(
+                id=GCP_PROJECT_ID,
+                number="123456789012",
+                name="test",
+                labels={},
+                lifecycle_state="ACTIVE",
+            )
+        }
+        if projects is None
+        else projects
+    )
     return cloudresourcemanager_client
 
 
-def run_check(bindings):
-    cloudresourcemanager_client = mocked_client(bindings)
+def run_check(bindings, projects=None):
+    cloudresourcemanager_client = mocked_client(bindings, projects)
 
     with (
         mock.patch(
@@ -123,6 +127,16 @@ class Test_iam_project_policy_no_public_principal:
         assert len(result) == 1
         assert result[0].status == "FAIL"
         assert result[0].resource_id == "roles/editor"
+
+    def test_project_missing_from_the_projects_map_still_reports(self):
+        # A project in project_ids but absent from projects must not raise:
+        # a check that raises reports nothing for any project.
+        result = run_check([], projects={})
+
+        assert len(result) == 1
+        assert result[0].status == "PASS"
+        assert result[0].project_id == GCP_PROJECT_ID
+        assert result[0].resource_id == GCP_PROJECT_ID
 
     def test_both_public_members_on_one_binding(self):
         result = run_check(
