@@ -34,6 +34,20 @@ class TestIAMService:
             assert iam_client.service == "iam"
             assert iam_client.project_ids == [GCP_PROJECT_ID]
 
+            # The DELETED pool and the disabled provider are both skipped, so
+            # only the two usable providers of the ACTIVE pool are discovered.
+            assert [
+                (provider.name, provider.pool, provider.attribute_condition)
+                for provider in iam_client.workload_identity_pool_providers
+            ] == [
+                ("github", "ci", ""),
+                ("gitlab", "ci", "assertion.namespace_path == 'my-group'"),
+            ]
+            assert (
+                iam_client.workload_identity_pool_providers[0].issuer
+                == "https://token.actions.githubusercontent.com"
+            )
+
             assert len(iam_client.service_accounts) == 2
             assert (
                 iam_client.service_accounts[0].name
