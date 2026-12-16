@@ -109,6 +109,21 @@ class Test_iam_project_policy_no_public_principal:
             "roles/editor",
         }
 
+    def test_non_string_member_does_not_abort_the_check(self):
+        # Binding.members is an untyped list; a nested entry must not raise.
+        result = run_check(
+            [
+                binding(
+                    "roles/viewer", [["serviceAccount:a@b.iam.gserviceaccount.com"]]
+                ),
+                binding("roles/editor", ["allUsers"]),
+            ]
+        )
+
+        assert len(result) == 1
+        assert result[0].status == "FAIL"
+        assert result[0].resource_id == "roles/editor"
+
     def test_both_public_members_on_one_binding(self):
         result = run_check(
             [binding("roles/viewer", ["allUsers", "allAuthenticatedUsers"])]

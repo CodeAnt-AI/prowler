@@ -9,13 +9,24 @@ from prowler.providers.gcp.services.cloudresourcemanager.cloudresourcemanager_cl
 PUBLIC_MEMBERS = {"allUsers", "allAuthenticatedUsers"}
 
 
+def _public_members_of(binding):
+    """The public members of one binding.
+
+    Binding.members is an untyped list, so a non-string entry would make a set
+    intersection raise TypeError and abort the check for every later binding.
+    """
+    return PUBLIC_MEMBERS.intersection(
+        member for member in binding.members if isinstance(member, str)
+    )
+
+
 class iam_project_policy_no_public_principal(Check):
     def execute(self) -> Check_Report_GCP:
         findings = []
         public_projects = set()
 
         for binding in cloudresourcemanager_client.bindings:
-            public_members = PUBLIC_MEMBERS.intersection(binding.members)
+            public_members = _public_members_of(binding)
 
             if not public_members:
                 continue
