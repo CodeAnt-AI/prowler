@@ -12,6 +12,13 @@ from prowler.lib.scan_filters.scan_filters import is_resource_filtered
 from prowler.providers.aws.lib.service.service import AWSService
 
 
+# generate_service_last_accessed_details is asynchronous: AWS returns a job id
+# and the result has to be polled. Bound the wait so one slow job cannot hold a
+# scan shard open.
+_LAST_ACCESSED_MAX_RETRIES = 60
+_LAST_ACCESSED_POLL_INTERVAL_SEC = 1
+
+
 def is_service_role(role):
     try:
         statements = role.get("AssumeRolePolicyDocument", {}).get("Statement", [])
@@ -53,11 +60,11 @@ class IAM(AWSService):
         self.virtual_mfa_devices = self._list_virtual_mfa_devices()
         self.credential_report = self._get_credential_report()
         self.groups = self._get_groups()
-        self._get_group_users()
-        self._list_attached_group_policies()
-        self._list_attached_user_policies()
-        self._list_attached_role_policies()
-        self._list_mfa_devices()
+        self.__threading_call__(self._get_group_users, self.groups)
+        self.__threading_call__(self._list_attached_group_policies, self.groups)
+        self.__threading_call__(self._list_attached_user_policies, self.users)
+        self.__threading_call__(self._list_attached_role_policies, self.roles or [])
+        self.__threading_call__(self._list_mfa_devices, self.users)
         self.password_policy = self._get_password_policy()
         support_policy_arn = (
             f"arn:{self.audited_partition}:iam::aws:policy/AWSSupportAccess"
@@ -81,18 +88,18 @@ class IAM(AWSService):
         self.policies = {}
         self.policies.update(self._list_policies("AWS"))
         self.policies.update(self._list_policies("Local"))
-        self._list_policies_version(self.policies)
-        self._list_inline_user_policies()
-        self._list_inline_group_policies()
-        self._list_inline_role_policies()
+        self.__threading_call__(self._get_policy_version, list(self.policies.values()))
+        self.__threading_call__(self._list_inline_user_policies, self.users)
+        self.__threading_call__(self._list_inline_group_policies, self.groups)
+        self.__threading_call__(self._list_inline_role_policies, self.roles or [])
         self.service_specific_credentials = []
-        self._list_service_specific_credentials()
+        self.__threading_call__(self._list_service_specific_credentials, self.users)
         self.saml_providers = self._list_saml_providers()
         self.server_certificates = self._list_server_certificates()
         self.access_keys_metadata = {}
-        self._get_access_keys_metadata()
+        self.__threading_call__(self._get_access_keys_metadata, self.users)
         self.last_accessed_services = {}
-        self._get_last_accessed_services()
+        self.__threading_call__(self._get_last_accessed_services, self.users)
         self.role_last_accessed_services = {}
         if (
             "iam_role_access_not_stale_to_bedrock"
@@ -335,151 +342,143 @@ class IAM(AWSService):
             )
         return mfa_devices
 
-    def _list_attached_group_policies(self):
-        logger.info("IAM - List Attached Group Policies...")
+    def _list_attached_group_policies(self, group):
         try:
-            for group in self.groups:
-                try:
-                    list_attached_group_policies_paginator = self.client.get_paginator(
-                        "list_attached_group_policies"
-                    )
-                    attached_group_policies = []
-                    for page in list_attached_group_policies_paginator.paginate(
-                        GroupName=group.name
-                    ):
-                        for attached_group_policy in page["AttachedPolicies"]:
-                            attached_group_policies.append(attached_group_policy)
+            attached_group_policies = []
+            list_attached_group_policies_paginator = self.client.get_paginator(
+                "list_attached_group_policies"
+            )
+            for page in list_attached_group_policies_paginator.paginate(
+                GroupName=group.name
+            ):
+                attached_group_policies.extend(page["AttachedPolicies"])
 
-                    group.attached_policies = attached_group_policies
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
+            group.attached_policies = attached_group_policies
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
-    def _get_group_users(self):
-        logger.info("IAM - Get Group Users...")
+    def _get_group_users(self, group):
         try:
-            for group in self.groups:
-                get_group_paginator = self.client.get_paginator("get_group")
-                group_users = []
-                for page in get_group_paginator.paginate(GroupName=group.name):
-                    for user in page["Users"]:
-                        if "PasswordLastUsed" not in user:
-                            group_users.append(
-                                User(name=user["UserName"], arn=user["Arn"])
-                            )
-                        else:
-                            group_users.append(
-                                User(
-                                    name=user["UserName"],
-                                    arn=user["Arn"],
-                                    password_last_used=user["PasswordLastUsed"],
-                                )
-                            )
-                group.users = group_users
+            get_group_paginator = self.client.get_paginator("get_group")
+            group_users = []
+            for page in get_group_paginator.paginate(GroupName=group.name):
+                for user in page["Users"]:
+                    group_users.append(
+                        User(
+                            name=user["UserName"],
+                            arn=user["Arn"],
+                            password_last_used=user.get("PasswordLastUsed"),
+                        )
+                    )
+            group.users = group_users
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
-    def _list_mfa_devices(self):
-        logger.info("IAM - List MFA Devices...")
+    def _list_mfa_devices(self, user):
         try:
-            for user in self.users:
-                try:
-                    list_mfa_devices_paginator = self.client.get_paginator(
-                        "list_mfa_devices"
-                    )
-                    mfa_devices = []
-                    for page in list_mfa_devices_paginator.paginate(UserName=user.name):
-                        for mfa_device in page["MFADevices"]:
-                            mfa_serial_number = mfa_device["SerialNumber"]
-                            try:
-                                mfa_type = mfa_serial_number.split(":")[5].split("/")[0]
-                            except IndexError:
-                                mfa_type = "hardware"
-                            mfa_devices.append(
-                                MFADevice(
-                                    serial_number=mfa_serial_number, type=mfa_type
-                                )
-                            )
-                    user.mfa_devices = mfa_devices
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-        except Exception as error:
-            logger.error(
-                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-            )
-
-    def _list_attached_user_policies(self):
-        logger.info("IAM - List Attached User Policies...")
-        try:
-            for user in self.users:
-                try:
-                    attached_user_policies = []
-                    get_user_attached_policies_paginator = self.client.get_paginator(
-                        "list_attached_user_policies"
-                    )
-                    for page in get_user_attached_policies_paginator.paginate(
-                        UserName=user.name
-                    ):
-                        for policy in page["AttachedPolicies"]:
-                            attached_user_policies.append(policy)
-
-                    user.attached_policies = attached_user_policies
-
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-        except Exception as error:
-            logger.error(
-                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-            )
-
-    def _list_attached_role_policies(self):
-        logger.info("IAM - List Attached Role Policies...")
-        try:
-            if self.roles:
-                for role in self.roles:
+            list_mfa_devices_paginator = self.client.get_paginator("list_mfa_devices")
+            mfa_devices = []
+            for page in list_mfa_devices_paginator.paginate(UserName=user.name):
+                for mfa_device in page["MFADevices"]:
+                    mfa_serial_number = mfa_device["SerialNumber"]
                     try:
-                        attached_role_policies = []
-                        list_attached_role_policies_paginator = (
-                            self.client.get_paginator("list_attached_role_policies")
-                        )
-                        for page in list_attached_role_policies_paginator.paginate(
-                            RoleName=role.name
-                        ):
-                            for policy in page["AttachedPolicies"]:
-                                attached_role_policies.append(policy)
+                        mfa_type = mfa_serial_number.split(":")[5].split("/")[0]
+                    except IndexError:
+                        mfa_type = "hardware"
+                    mfa_devices.append(
+                        MFADevice(serial_number=mfa_serial_number, type=mfa_type)
+                    )
+            user.mfa_devices = mfa_devices
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
 
-                        role.attached_policies = attached_role_policies
+    def _list_attached_user_policies(self, user):
+        try:
+            attached_user_policies = []
+            get_user_attached_policies_paginator = self.client.get_paginator(
+                "list_attached_user_policies"
+            )
+            for page in get_user_attached_policies_paginator.paginate(
+                UserName=user.name
+            ):
+                attached_user_policies.extend(page["AttachedPolicies"])
+
+            user.attached_policies = attached_user_policies
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
+
+    def _list_attached_role_policies(self, role):
+        try:
+            attached_role_policies = []
+            list_attached_role_policies_paginator = self.client.get_paginator(
+                "list_attached_role_policies"
+            )
+            for page in list_attached_role_policies_paginator.paginate(
+                RoleName=role.name
+            ):
+                attached_role_policies.extend(page["AttachedPolicies"])
+
+            role.attached_policies = attached_role_policies
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
+
+    def _list_inline_user_policies(self, user):
+        try:
+            inline_policy_names = []
+            inline_policies_paginator = self.client.get_paginator("list_user_policies")
+            for page in inline_policies_paginator.paginate(UserName=user.name):
+                for policy_name in page["PolicyNames"]:
+                    try:
+                        inline_policy_names.append(policy_name)
+                        inline_policy = self.client.get_user_policy(
+                            UserName=user.name, PolicyName=policy_name
+                        )
+                        self.policies[f"{user.arn}:policy/{policy_name}"] = Policy(
+                            name=policy_name,
+                            arn=user.arn,
+                            entity=user.name,
+                            type="Inline",
+                            attached=True,
+                            version_id="v1",
+                            document=inline_policy["PolicyDocument"],
+                        )
                     except ClientError as error:
                         if error.response["Error"]["Code"] == "NoSuchEntity":
                             logger.warning(
@@ -489,194 +488,120 @@ class IAM(AWSService):
                             logger.error(
                                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
                             )
-
                     except Exception as error:
                         logger.error(
                             f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
                         )
-
+            user.inline_policies = inline_policy_names
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
-    def _list_inline_user_policies(self):
-        logger.info("IAM - List Inline User Policies...")
-        for user in self.users:
-            try:
-                inline_user_policies = []
-                get_user_inline_policies_paginator = self.client.get_paginator(
-                    "list_user_policies"
-                )
-                for page in get_user_inline_policies_paginator.paginate(
-                    UserName=user.name
-                ):
-                    for policy in page["PolicyNames"]:
-                        try:
-                            inline_user_policies.append(policy)
-                            # Get inline policies & their policy documents here
-                            inline_policy = self.client.get_user_policy(
-                                UserName=user.name, PolicyName=policy
-                            )
-                            inline_user_policy_doc = inline_policy["PolicyDocument"]
-                            inline_user_policy_arn = f"{user.arn}:policy/{policy}"
-                            self.policies[inline_user_policy_arn] = Policy(
-                                name=policy,
-                                arn=user.arn,
-                                entity=user.name,
-                                type="Inline",
-                                attached=True,
-                                version_id="v1",
-                                document=inline_user_policy_doc,
-                            )
-                        except ClientError as error:
-                            if error.response["Error"]["Code"] == "NoSuchEntity":
-                                logger.warning(
-                                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                )
-                            else:
-                                logger.error(
-                                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                )
-                        except Exception as error:
-                            logger.error(
-                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                            )
-                user.inline_policies = inline_user_policies
-            except ClientError as error:
-                if error.response["Error"]["Code"] == "NoSuchEntity":
-                    logger.warning(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-                else:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-            except Exception as error:
-                logger.error(
-                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                )
-
-    def _list_inline_group_policies(self):
-        logger.info("IAM - List Inline Group Policies...")
-        for group in self.groups:
-            try:
-                inline_group_policies = []
-                get_group_inline_policies_paginator = self.client.get_paginator(
-                    "list_group_policies"
-                )
-                for page in get_group_inline_policies_paginator.paginate(
-                    GroupName=group.name
-                ):
-                    for policy in page["PolicyNames"]:
-                        try:
-                            inline_group_policies.append(policy)
-                            # Get inline policies & their policy documents here:
-                            inline_policy = self.client.get_group_policy(
-                                GroupName=group.name, PolicyName=policy
-                            )
-                            inline_group_policy_doc = inline_policy["PolicyDocument"]
-                            inline_group_policy_arn = f"{group.arn}:policy/{policy}"
-                            self.policies[inline_group_policy_arn] = Policy(
-                                name=policy,
-                                arn=group.arn,
-                                entity=group.name,
-                                type="Inline",
-                                attached=True,
-                                version_id="v1",
-                                document=inline_group_policy_doc,
-                            )
-                        except ClientError as error:
-                            if error.response["Error"]["Code"] == "NoSuchEntity":
-                                logger.warning(
-                                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                )
-                            else:
-                                logger.error(
-                                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                )
-
-                        except Exception as error:
-                            logger.error(
-                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                            )
-                group.inline_policies = inline_group_policies
-            except ClientError as error:
-                if error.response["Error"]["Code"] == "NoSuchEntity":
-                    logger.warning(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-                else:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-
-            except Exception as error:
-                logger.error(
-                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                )
-
-    def _list_inline_role_policies(self):
-        logger.info("IAM - List Inline Role Policies...")
-        if self.roles:
-            for role in self.roles:
-                try:
-                    inline_role_policies = []
-                    get_role_inline_policies_paginator = self.client.get_paginator(
-                        "list_role_policies"
-                    )
-                    for page in get_role_inline_policies_paginator.paginate(
-                        RoleName=role.name
-                    ):
-                        for policy in page["PolicyNames"]:
-                            try:
-                                inline_role_policies.append(policy)
-                                # Get inline policies & their policy documents here:
-                                inline_policy = self.client.get_role_policy(
-                                    RoleName=role.name, PolicyName=policy
-                                )
-                                inline_role_policy_doc = inline_policy["PolicyDocument"]
-                                inline_role_policy_arn = f"{role.arn}:policy/{policy}"
-                                self.policies[inline_role_policy_arn] = Policy(
-                                    name=policy,
-                                    arn=role.arn,
-                                    entity=role.name,
-                                    type="Inline",
-                                    attached=True,
-                                    version_id="v1",
-                                    document=inline_role_policy_doc,
-                                )
-                            except ClientError as error:
-                                if error.response["Error"]["Code"] == "NoSuchEntity":
-                                    logger.warning(
-                                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                    )
-                                else:
-                                    logger.error(
-                                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                    )
-
-                            except Exception as error:
-                                logger.error(
-                                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                                )
-
-                    role.inline_policies = inline_role_policies
-
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+    def _list_inline_group_policies(self, group):
+        try:
+            inline_policy_names = []
+            inline_policies_paginator = self.client.get_paginator("list_group_policies")
+            for page in inline_policies_paginator.paginate(GroupName=group.name):
+                for policy_name in page["PolicyNames"]:
+                    try:
+                        inline_policy_names.append(policy_name)
+                        inline_policy = self.client.get_group_policy(
+                            GroupName=group.name, PolicyName=policy_name
                         )
-                    else:
+                        self.policies[f"{group.arn}:policy/{policy_name}"] = Policy(
+                            name=policy_name,
+                            arn=group.arn,
+                            entity=group.name,
+                            type="Inline",
+                            attached=True,
+                            version_id="v1",
+                            document=inline_policy["PolicyDocument"],
+                        )
+                    except ClientError as error:
+                        if error.response["Error"]["Code"] == "NoSuchEntity":
+                            logger.warning(
+                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                            )
+                        else:
+                            logger.error(
+                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                            )
+                    except Exception as error:
                         logger.error(
                             f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
                         )
+            group.inline_policies = inline_policy_names
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
 
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
+    def _list_inline_role_policies(self, role):
+        try:
+            inline_policy_names = []
+            inline_policies_paginator = self.client.get_paginator("list_role_policies")
+            for page in inline_policies_paginator.paginate(RoleName=role.name):
+                for policy_name in page["PolicyNames"]:
+                    try:
+                        inline_policy_names.append(policy_name)
+                        inline_policy = self.client.get_role_policy(
+                            RoleName=role.name, PolicyName=policy_name
+                        )
+                        self.policies[f"{role.arn}:policy/{policy_name}"] = Policy(
+                            name=policy_name,
+                            arn=role.arn,
+                            entity=role.name,
+                            type="Inline",
+                            attached=True,
+                            version_id="v1",
+                            document=inline_policy["PolicyDocument"],
+                        )
+                    except ClientError as error:
+                        if error.response["Error"]["Code"] == "NoSuchEntity":
+                            logger.warning(
+                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                            )
+                        else:
+                            logger.error(
+                                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                            )
+                    except Exception as error:
+                        logger.error(
+                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                        )
+            role.inline_policies = inline_policy_names
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
 
     def _list_entities_role_for_policy(self, policy_arn):
         logger.info("IAM - List Entities Role For Policy...")
@@ -762,29 +687,35 @@ class IAM(AWSService):
             )
         return policies
 
-    def _list_policies_version(self, policies):
-        logger.info("IAM - List Policies Version...")
+    def _get_policy_version(self, policy):
+        # A policy whose document could not be read is dropped rather than left
+        # with document=None: the policy checks read the document as empty and
+        # would report PASS for a policy nobody has actually seen. Reporting
+        # nothing for it is the honest outcome. Running one call per policy
+        # across the pool also makes throttling likelier than the old serial
+        # loop did, so this failure is no longer merely theoretical.
         try:
-            for policy in policies.values():
-                try:
-                    policy_version = self.client.get_policy_version(
-                        PolicyArn=policy.arn, VersionId=policy.version_id
-                    )
-                    policy.document = policy_version["PolicyVersion"]["Document"]
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    continue
+            policy_version = self.client.get_policy_version(
+                PolicyArn=policy.arn, VersionId=policy.version_id
+            )
+            policy.document = policy_version["PolicyVersion"]["Document"]
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+
+            self.policies.pop(policy.arn, None)
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
+
+            self.policies.pop(policy.arn, None)
 
     def _list_saml_providers(self):
         logger.info("IAM - List SAML Providers...")
@@ -873,39 +804,50 @@ class IAM(AWSService):
                     f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
                 )
 
-    def _get_last_accessed_services(self):
-        logger.info("IAM - Getting Last Accessed Services ...")
+    def _get_last_accessed_services(self, user):
         try:
-            for user in self.users:
-                try:
-                    details = self.client.generate_service_last_accessed_details(
-                        Arn=user.arn
+            details = self.client.generate_service_last_accessed_details(Arn=user.arn)
+            response = self.client.get_service_last_accessed_details(
+                JobId=details["JobId"]
+            )
+            retries = 0
+            while response["JobStatus"] == "IN_PROGRESS":
+                if retries >= _LAST_ACCESSED_MAX_RETRIES:
+                    logger.warning(
+                        f"{self.region} -- Timeout waiting for service last accessed "
+                        f"details for user {user.name}"
                     )
-                    response = self.client.get_service_last_accessed_details(
-                        JobId=details["JobId"]
-                    )
-                    while response["JobStatus"] == "IN_PROGRESS":
-                        response = self.client.get_service_last_accessed_details(
-                            JobId=details["JobId"]
-                        )
-                    self.last_accessed_services[(user.name, user.arn)] = response.get(
-                        "ServicesLastAccessed", {}
-                    )
+                    return
+                retries += 1
+                sleep(_LAST_ACCESSED_POLL_INTERVAL_SEC)
+                response = self.client.get_service_last_accessed_details(
+                    JobId=details["JobId"]
+                )
 
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
+            # A FAILED job carries no ServicesLastAccessed. Storing {} for it
+            # would read as "this user has accessed nothing", so the
+            # temporary-credentials check would PASS a user whose usage is in
+            # fact unknown. Leave the user out instead, as the role path does.
+            if response["JobStatus"] != "COMPLETED":
+                logger.warning(
+                    f"{self.region} -- Service last accessed job for user "
+                    f"{user.name} ended as {response['JobStatus']}"
+                )
 
+                return
+
+            self.last_accessed_services[(user.name, user.arn)] = response.get(
+                "ServicesLastAccessed", {}
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
@@ -914,95 +856,81 @@ class IAM(AWSService):
     def _get_role_last_accessed_services(self):
         """Retrieve service last accessed details for all IAM roles.
 
-        Uses a fire-all-then-collect pattern: all generate calls are
-        submitted first so the jobs run server-side in parallel, then
-        results are collected in a second pass.
+        Uses a fire-all-then-collect pattern: every generate call is made
+        first so the jobs run server-side in parallel, then the results are
+        collected. Both phases are one API call per role, so both are spread
+        across the thread pool.
         """
         logger.info("IAM - Getting Role Last Accessed Services ...")
+        self._pending_role_last_accessed_jobs = []
+        self.__threading_call__(self._generate_role_last_accessed_job, self.roles or [])
+        self.__threading_call__(
+            self._collect_role_last_accessed_job,
+            self._pending_role_last_accessed_jobs,
+        )
+
+    def _generate_role_last_accessed_job(self, role):
         try:
-            if self.roles is None:
-                return
-
-            # Phase 1: fire all generate requests
-            pending_jobs = []
-            for role in self.roles:
-                try:
-                    details = self.client.generate_service_last_accessed_details(
-                        Arn=role.arn
-                    )
-                    pending_jobs.append((role.name, role.arn, details["JobId"]))
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-
-            # Phase 2: collect results
-            max_retries = 60
-            for role_name, role_arn, job_id in pending_jobs:
-                try:
-                    retries = 0
-                    response = self.client.get_service_last_accessed_details(
-                        JobId=job_id
-                    )
-                    while response["JobStatus"] == "IN_PROGRESS":
-                        retries += 1
-                        if retries > max_retries:
-                            logger.warning(
-                                f"{self.region} -- Timeout waiting for service last accessed details for role {role_name}"
-                            )
-                            break
-                        sleep(1)
-                        response = self.client.get_service_last_accessed_details(
-                            JobId=job_id
-                        )
-                    if response["JobStatus"] == "COMPLETED":
-                        self.role_last_accessed_services[(role_name, role_arn)] = (
-                            response.get("ServicesLastAccessed", [])
-                        )
-
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                    )
-
+            details = self.client.generate_service_last_accessed_details(Arn=role.arn)
+            self._pending_role_last_accessed_jobs.append(
+                (role.name, role.arn, details["JobId"])
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
-    def _get_access_keys_metadata(self):
-        logger.info("IAM - Getting Access Keys Metadata ...")
+    def _collect_role_last_accessed_job(self, pending_job):
+        role_name, role_arn, job_id = pending_job
         try:
-            for user in self.users:
-                try:
-                    paginator = self.client.get_paginator("list_access_keys")
-                    self.access_keys_metadata[(user.name, user.arn)] = []
-                    for response in paginator.paginate(UserName=user.name):
-                        self.access_keys_metadata[(user.name, user.arn)] = response[
-                            "AccessKeyMetadata"
-                        ]
-                except ClientError as error:
-                    if error.response["Error"]["Code"] == "NoSuchEntity":
-                        logger.warning(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                    else:
-                        logger.error(
-                            f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
-                        )
-                except Exception as error:
-                    logger.error(
-                        f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            retries = 0
+            response = self.client.get_service_last_accessed_details(JobId=job_id)
+            while response["JobStatus"] == "IN_PROGRESS":
+                if retries >= _LAST_ACCESSED_MAX_RETRIES:
+                    logger.warning(
+                        f"{self.region} -- Timeout waiting for service last accessed "
+                        f"details for role {role_name}"
                     )
+                    return
+                retries += 1
+                sleep(_LAST_ACCESSED_POLL_INTERVAL_SEC)
+                response = self.client.get_service_last_accessed_details(JobId=job_id)
+
+            if response["JobStatus"] == "COMPLETED":
+                self.role_last_accessed_services[(role_name, role_arn)] = response.get(
+                    "ServicesLastAccessed", []
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
+
+    def _get_access_keys_metadata(self, user):
+        try:
+            paginator = self.client.get_paginator("list_access_keys")
+            self.access_keys_metadata[(user.name, user.arn)] = []
+            for response in paginator.paginate(UserName=user.name):
+                self.access_keys_metadata[(user.name, user.arn)] = response[
+                    "AccessKeyMetadata"
+                ]
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchEntity":
+                logger.warning(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
+            else:
+                logger.error(
+                    f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+                )
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
@@ -1025,7 +953,7 @@ class IAM(AWSService):
                     ]
                 )
                 # Get IAM user access keys number
-                access_keys_number = len(self.access_keys_metadata[user_data])
+                access_keys_number = len(self.access_keys_metadata.get(user_data) or [])
 
                 # If the user has access keys and uses more services than IAM and STS store True, otherwise False
                 temporary_credentials_usage = (
@@ -1081,38 +1009,38 @@ class IAM(AWSService):
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
-    def _list_service_specific_credentials(self):
-        logger.info("IAM - List Service Specific Credentials...")
+    def _list_service_specific_credentials(self, user):
         try:
-            for user in self.users:
-                service_specific_credentials = (
-                    self.client.list_service_specific_credentials(UserName=user.name)
+            service_specific_credentials = (
+                self.client.list_service_specific_credentials(UserName=user.name)
+            )
+            for credential in service_specific_credentials.get(
+                "ServiceSpecificCredentials", []
+            ):
+                credential["Arn"] = (
+                    f"arn:{self.audited_partition}:iam:{self.region}:{self.audited_account}:user/{user.name}/credential/{credential['ServiceSpecificCredentialId']}"
                 )
-                for credential in service_specific_credentials.get(
-                    "ServiceSpecificCredentials", []
+                if self.audit_resources and not is_resource_filtered(
+                    credential["Arn"], self.audit_resources
                 ):
-                    credential["Arn"] = (
-                        f"arn:{self.audited_partition}:iam:{self.region}:{self.audited_account}:user/{user.name}/credential/{credential['ServiceSpecificCredentialId']}"
+                    continue
+
+                self.service_specific_credentials.append(
+                    ServiceSpecificCredential(
+                        arn=credential["Arn"],
+                        user=user,
+                        status=credential["Status"],
+                        create_date=credential["CreateDate"],
+                        service_user_name=credential.get("ServiceUserName"),
+                        service_credential_alias=credential.get(
+                            "ServiceCredentialAlias"
+                        ),
+                        expiration_date=credential.get("ExpirationDate"),
+                        id=credential.get("ServiceSpecificCredentialId"),
+                        service_name=credential.get("ServiceName"),
+                        region=self.region,
                     )
-                    if not self.audit_resources or (
-                        is_resource_filtered(credential["Arn"], self.audit_resources)
-                    ):
-                        self.service_specific_credentials.append(
-                            ServiceSpecificCredential(
-                                arn=credential["Arn"],
-                                user=user,
-                                status=credential["Status"],
-                                create_date=credential["CreateDate"],
-                                service_user_name=credential.get("ServiceUserName"),
-                                service_credential_alias=credential.get(
-                                    "ServiceCredentialAlias"
-                                ),
-                                expiration_date=credential.get("ExpirationDate"),
-                                id=credential.get("ServiceSpecificCredentialId"),
-                                service_name=credential.get("ServiceName"),
-                                region=self.region,
-                            )
-                        )
+                )
         except Exception as error:
             logger.error(
                 f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
