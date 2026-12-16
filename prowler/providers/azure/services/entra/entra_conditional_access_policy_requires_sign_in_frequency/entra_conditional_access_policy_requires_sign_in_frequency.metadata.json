@@ -1,0 +1,38 @@
+{
+  "Provider": "azure",
+  "CheckID": "entra_conditional_access_policy_requires_sign_in_frequency",
+  "CheckTitle": "Tenant bounds how long a session lasts before re-authentication",
+  "CheckType": [],
+  "ServiceName": "entra",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "low",
+  "ResourceType": "Microsoft.Entra/conditionalAccessPolicies",
+  "ResourceGroup": "IAM",
+  "Description": "A conditional access policy's `signInFrequency` session control is what forces a user back through authentication. Without one, Entra ID renews refresh tokens silently, so a session that began once can keep issuing access tokens for as long as the refresh token stays valid.",
+  "Risk": "An unbounded session keeps **stolen tokens usable** long after the compromise.\nA refresh token lifted from a device or a token-theft phish continues to mint access tokens with no further authentication, and the account's conditional access, MFA and password changes are not re-evaluated until the session ends.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-session-lifetime",
+    "https://learn.microsoft.com/en-us/entra/identity/conditional-access/howto-conditional-access-session-lifetime",
+    "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-token-protection"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "",
+      "NativeIaC": "",
+      "Other": "1. Sign in to the Microsoft Entra admin center\n2. Go to Protection > Conditional Access > Policies\n3. Create or open a policy that targets all users and all cloud apps\n4. Under Session, tick \"Sign-in frequency\" and set it to 24 hours or less\n5. Set the policy state to On (report-only does not end a session) and save\n6. Re-run the check to confirm the tenant now bounds session lifetime",
+      "Terraform": "```hcl\nresource \"azuread_conditional_access_policy\" \"<example_resource_name>\" {\n  display_name = \"<example_resource_name>\"\n  state        = \"enabled\" # CRITICAL: report-only policies do not end a session\n\n  session_controls {\n    sign_in_frequency        = 24 # CRITICAL: forces re-authentication once a day\n    sign_in_frequency_period = \"hours\"\n  }\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Run at least one enabled conditional access policy that sets a sign-in frequency of a day or less across all users and apps, and a shorter one for administrative roles and unmanaged devices. Pair it with token protection and continuous access evaluation so a revoked session ends promptly rather than at the next sign-in.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "The threshold is configurable with `max_sign_in_frequency_hours` in the audit configuration (default 24 hours). One finding per tenant: the tenant passes as soon as any enabled policy sets a bound within the threshold."
+}

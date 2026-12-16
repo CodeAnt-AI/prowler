@@ -5,6 +5,9 @@ from uuid import UUID
 
 from kiota_abstractions.base_request_configuration import RequestConfiguration
 from msgraph import GraphServiceClient
+from msgraph.generated.applications.applications_request_builder import (
+    ApplicationsRequestBuilder,
+)
 from msgraph.generated.users.users_request_builder import UsersRequestBuilder
 from pydantic.v1 import BaseModel
 
@@ -12,6 +15,27 @@ from prowler.lib.logger import logger
 from prowler.providers.azure.azure_provider import AzureProvider
 from prowler.providers.azure.config import GUEST_USER_ACCESS_NO_RESTRICTICTED
 from prowler.providers.azure.lib.service.service import AzureService
+
+
+def _claims_expression_of(credential):
+    """The flexible credential's claims-matching expression, or "".
+
+    A flexible federated credential carries claimsMatchingExpression in place
+    of a subject. The msgraph models do not describe that property yet, so
+    kiota leaves it in additional_data; the typed attribute is read first so
+    this keeps working once the SDK catches up.
+    """
+    expression = getattr(credential, "claims_matching_expression", None)
+
+    if expression is None:
+        expression = (getattr(credential, "additional_data", None) or {}).get(
+            "claimsMatchingExpression"
+        )
+
+    if isinstance(expression, dict):
+        return str(expression.get("value") or "")
+
+    return str(getattr(expression, "value", "") or "")
 
 
 class Entra(AzureService):
@@ -49,6 +73,7 @@ class Entra(AzureService):
                 self._get_named_locations(),
                 self._get_directory_roles(),
                 self._get_conditional_access_policy(),
+                self._get_applications(),
             )
         )
 
@@ -58,6 +83,7 @@ class Entra(AzureService):
         self.named_locations = attributes[3]
         self.directory_roles = attributes[4]
         self.conditional_access_policy = attributes[5]
+        self.applications = attributes[6]
 
         if created_loop:
             asyncio.set_event_loop(None)
@@ -337,6 +363,79 @@ class Entra(AzureService):
             )
         return directory_roles_with_members
 
+    async def _get_applications(self):
+        logger.info("Entra - Getting applications...")
+        applications = {}
+        try:
+            request_configuration = RequestConfiguration(
+                query_parameters=ApplicationsRequestBuilder.ApplicationsRequestBuilderGetQueryParameters(
+                    select=["id", "appId", "displayName", "signInAudience"],
+                    # Expanded rather than fetched per application: a tenant can
+                    # hold thousands of registrations and one call per app would
+                    # dominate the entra shard's runtime.
+                    expand=["federatedIdentityCredentials"],
+                )
+            )
+            for tenant, client in self.clients.items():
+                applications.update({tenant: {}})
+                applications_response = await client.applications.get(
+                    request_configuration=request_configuration
+                )
+
+                while applications_response:
+                    for application in (
+                        getattr(applications_response, "value", []) or []
+                    ):
+                        applications[tenant].update(
+                            {
+                                application.id: Application(
+                                    id=application.id,
+                                    app_id=getattr(application, "app_id", ""),
+                                    name=getattr(application, "display_name", "") or "",
+                                    sign_in_audience=getattr(
+                                        application, "sign_in_audience", ""
+                                    )
+                                    or "",
+                                    federated_identity_credentials=[
+                                        FederatedIdentityCredential(
+                                            id=getattr(credential, "id", "") or "",
+                                            name=getattr(credential, "name", "") or "",
+                                            issuer=getattr(credential, "issuer", "")
+                                            or "",
+                                            subject=getattr(credential, "subject", "")
+                                            or "",
+                                            audiences=getattr(
+                                                credential, "audiences", []
+                                            )
+                                            or [],
+                                            claims_matching_expression=_claims_expression_of(
+                                                credential
+                                            ),
+                                        )
+                                        for credential in getattr(
+                                            application,
+                                            "federated_identity_credentials",
+                                            [],
+                                        )
+                                        or []
+                                    ],
+                                )
+                            }
+                        )
+
+                    next_link = getattr(applications_response, "odata_next_link", None)
+                    if not next_link:
+                        break
+                    applications_response = await client.applications.with_url(
+                        next_link
+                    ).get()
+        except Exception as error:
+            logger.error(
+                f"{error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
+            )
+
+        return applications
+
     async def _get_conditional_access_policy(self):
         logger.info("Entra - Getting conditional access policy...")
         conditional_access_policy = {}
@@ -380,12 +479,33 @@ class Entra(AzureService):
                         else:
                             block_access_controls.append(str(access_control))
 
+                    sign_in_frequency = getattr(
+                        getattr(policy, "session_controls", None),
+                        "sign_in_frequency",
+                        None,
+                    )
+
                     conditional_access_policy[tenant].update(
                         {
                             policy.id: ConditionalAccessPolicy(
                                 id=policy.id,
                                 name=policy.display_name,
                                 state=getattr(policy, "state", "None"),
+                                sign_in_frequency=SignInFrequency(
+                                    is_enabled=bool(
+                                        getattr(sign_in_frequency, "is_enabled", False)
+                                    ),
+                                    frequency_interval=str(
+                                        getattr(
+                                            sign_in_frequency, "frequency_interval", ""
+                                        )
+                                        or ""
+                                    ),
+                                    value=getattr(sign_in_frequency, "value", None),
+                                    type=str(
+                                        getattr(sign_in_frequency, "type", "") or ""
+                                    ),
+                                ),
                                 users={
                                     "include": (
                                         getattr(conditions.users, "include_users", [])
@@ -474,6 +594,32 @@ class DirectoryRole(BaseModel):
     members: List[User]
 
 
+class SignInFrequency(BaseModel):
+    """The sessionControls.signInFrequency of a conditional access policy.
+
+    frequency_interval is "everyTime" or "timeBased"; only the latter carries a
+    value and a type of "hours" or "days".
+    """
+
+    is_enabled: bool = False
+    frequency_interval: str = ""
+    value: Optional[int] = None
+    type: str = ""
+
+    def hours(self) -> Optional[int]:
+        """How long a session may last, or None when the policy sets no bound."""
+        if not self.is_enabled:
+            return None
+
+        if "everytime" in self.frequency_interval.lower():
+            return 0
+
+        if self.value is None:
+            return None
+
+        return self.value * 24 if "day" in self.type.lower() else self.value
+
+
 class ConditionalAccessPolicy(BaseModel):
     id: str
     name: str
@@ -481,3 +627,21 @@ class ConditionalAccessPolicy(BaseModel):
     users: dict[str, List[str]]
     target_resources: dict[str, List[str]]
     access_controls: dict[str, List[str]]
+    sign_in_frequency: SignInFrequency = SignInFrequency()
+
+
+class FederatedIdentityCredential(BaseModel):
+    id: str
+    name: str
+    issuer: str
+    subject: str
+    audiences: List[str] = []
+    claims_matching_expression: str = ""
+
+
+class Application(BaseModel):
+    id: str
+    app_id: str
+    name: str
+    sign_in_audience: str
+    federated_identity_credentials: List[FederatedIdentityCredential] = []
