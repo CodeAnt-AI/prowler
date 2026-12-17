@@ -1,0 +1,38 @@
+{
+  "Provider": "gcp",
+  "CheckID": "iam_workload_identity_pool_provider_has_attribute_condition",
+  "CheckTitle": "Workload Identity Pool Provider restricts which external identities it trusts",
+  "CheckType": [],
+  "ServiceName": "iam",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "iam.googleapis.com/WorkloadIdentityPoolProvider",
+  "Description": "**Workload Identity Federation providers** exchange a token from an external issuer for Google Cloud credentials. The provider's `attributeCondition` is the only gate on which identities from that issuer may make the exchange, and the field is empty by default.",
+  "Risk": "Without an attribute condition, **every identity the issuer will vouch for** can exchange a token against this pool.\nFor a public OIDC issuer such as GitHub Actions that means any repository on the internet, not only the organization's own, can obtain the credentials of any service account bound to the pool.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://cloud.google.com/iam/docs/workload-identity-federation#conditions",
+    "https://cloud.google.com/iam/docs/best-practices-for-using-workload-identity-federation",
+    "https://cloud.google.com/iam/docs/manage-workload-identity-pools-providers"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "gcloud iam workload-identity-pools providers update-oidc <example_resource_name> --location=global --workload-identity-pool=<example_resource_id> --attribute-condition=\"assertion.repository_owner=='my-org'\"",
+      "NativeIaC": "",
+      "Other": "1. In Google Cloud Console, go to IAM & Admin > Workload Identity Federation\n2. Open the pool, then open <example_resource_name>\n3. Click Edit and fill in the Attribute Conditions field\n4. Pin the condition to attributes only your own workloads can present, for example assertion.repository_owner for GitHub Actions or assertion.sub for a single workload\n5. Save, then re-run the check to confirm the provider now restricts its identities",
+      "Terraform": "```hcl\n# Workload identity pool provider gated on the calling repository's owner\nresource \"google_iam_workload_identity_pool_provider\" \"<example_resource_name>\" {\n  workload_identity_pool_id          = \"<example_resource_id>\"\n  workload_identity_pool_provider_id = \"<example_resource_name>\"\n\n  # CRITICAL: without this, any repository on GitHub can exchange a token\n  attribute_condition = \"assertion.repository_owner == 'my-org'\"\n\n  attribute_mapping = {\n    \"google.subject\"             = \"assertion.sub\"\n    \"attribute.repository_owner\" = \"assertion.repository_owner\"\n  }\n\n  oidc {\n    issuer_uri = \"https://token.actions.githubusercontent.com\"\n  }\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Give every provider an `attributeCondition` pinned to attributes only your own workloads can present - the repository owner or full repository for GitHub Actions, the role ARN for AWS, the subject for a single workload. Treat a provider with no condition as publicly assumable, and keep the pool's service account grants as narrow as the condition.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access",
+    "trust-boundaries"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "Disabled providers and providers in a soft-deleted pool are skipped, since neither can be used to obtain credentials."
+}

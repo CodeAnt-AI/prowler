@@ -1,0 +1,38 @@
+{
+  "Provider": "gcp",
+  "CheckID": "iam_project_policy_no_public_principal",
+  "CheckTitle": "Project IAM policy grants no role to allUsers or allAuthenticatedUsers",
+  "CheckType": [],
+  "ServiceName": "iam",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "critical",
+  "ResourceType": "cloudresourcemanager.googleapis.com/Project",
+  "Description": "**Project IAM policy bindings** are inspected for the two public members, `allUsers` and `allAuthenticatedUsers`. A binding to either grants its role to callers outside the organization, so the project's permissions are reachable without any invitation or credential issued by the tenant.",
+  "Risk": "A public binding makes the role's permissions available to **anyone on the internet**.\n`allAuthenticatedUsers` is no narrower: it admits every Google account that exists, not only accounts in the organization. Depending on the role, callers can read data, impersonate service accounts, or modify resources across the whole project.",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://cloud.google.com/iam/docs/overview#allusers",
+    "https://cloud.google.com/iam/docs/granting-changing-revoking-access",
+    "https://cloud.google.com/resource-manager/docs/organization-policy/restricting-domains"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "gcloud projects remove-iam-policy-binding <example_resource_id> --member=allUsers --role=<example_resource_name>",
+      "NativeIaC": "",
+      "Other": "1. In Google Cloud Console, go to IAM & Admin > IAM\n2. Tick \"Include Google-provided role grants\" and look for the principals allUsers and allAuthenticatedUsers\n3. Remove every binding held by those two principals and click Save\n4. Grant the access again to named users, groups or service accounts only\n5. Set the Domain restricted sharing organization policy so the binding cannot be recreated",
+      "Terraform": "```hcl\n# Grant project roles to named principals, never to allUsers or allAuthenticatedUsers\nresource \"google_project_iam_member\" \"<example_resource_name>\" {\n  project = \"<example_resource_id>\"\n  role    = \"roles/viewer\"\n  member  = \"group:platform-team@example.com\"  # CRITICAL: a named principal, not allUsers\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Remove every project binding held by `allUsers` or `allAuthenticatedUsers` and re-grant the access to named users, groups or service accounts. Enforce the **Domain restricted sharing** organization policy so a public binding cannot be added back, and audit project policies for public members regularly.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access",
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "Reports one finding per public binding, so a project with several public roles shows each of them."
+}

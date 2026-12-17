@@ -65,8 +65,50 @@ def mock_api_client(GCPService, service, api_version, _):
     mock_api_instance_group_managers_calls(client)
     mock_api_images_calls(client)
     mock_api_snapshots_calls(client)
+    mock_api_workload_identity_pools_calls(client)
 
     return client
+
+
+def mock_api_workload_identity_pools_calls(client: MagicMock):
+    pools = client.projects().locations().workloadIdentityPools()
+    pools.list().execute.return_value = {
+        "workloadIdentityPools": [
+            {
+                "name": f"projects/{GCP_PROJECT_ID}/locations/global/workloadIdentityPools/ci",
+                "state": "ACTIVE",
+            },
+            {
+                "name": f"projects/{GCP_PROJECT_ID}/locations/global/workloadIdentityPools/retired",
+                "state": "DELETED",
+            },
+        ]
+    }
+    pools.list_next.return_value = None
+
+    providers = pools.providers()
+    providers.list().execute.return_value = {
+        "workloadIdentityPoolProviders": [
+            {
+                "name": f"projects/{GCP_PROJECT_ID}/locations/global/workloadIdentityPools/ci/providers/github",
+                "state": "ACTIVE",
+                "oidc": {"issuerUri": "https://token.actions.githubusercontent.com"},
+            },
+            {
+                "name": f"projects/{GCP_PROJECT_ID}/locations/global/workloadIdentityPools/ci/providers/aws-ci",
+                "state": "ACTIVE",
+                "disabled": True,
+                "aws": {"accountId": "111122223333"},
+            },
+            {
+                "name": f"projects/{GCP_PROJECT_ID}/locations/global/workloadIdentityPools/ci/providers/gitlab",
+                "state": "ACTIVE",
+                "attributeCondition": "assertion.namespace_path == 'my-group'",
+                "oidc": {"issuerUri": "https://gitlab.com"},
+            },
+        ]
+    }
+    providers.list_next.return_value = None
 
 
 def mock_is_api_active(_, audited_project_ids):
