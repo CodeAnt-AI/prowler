@@ -16,6 +16,8 @@ def policy(
     frequency_interval="timeBased",
     value=24,
     frequency_type="hours",
+    included_users=None,
+    included_resources=None,
 ):
     from prowler.providers.azure.services.entra.entra_service import (
         ConditionalAccessPolicy,
@@ -26,8 +28,14 @@ def policy(
         id=name,
         name=name,
         state=state,
-        users={"include": [], "exclude": []},
-        target_resources={"include": [], "exclude": []},
+        users={
+            "include": ["All"] if included_users is None else included_users,
+            "exclude": [],
+        },
+        target_resources={
+            "include": ["All"] if included_resources is None else included_resources,
+            "exclude": [],
+        },
         access_controls={"grant": [], "block": []},
         sign_in_frequency=SignInFrequency(
             is_enabled=is_enabled,
@@ -155,3 +163,30 @@ class Test_entra_conditional_access_policy_requires_sign_in_frequency:
         assert len(result) == 1
         assert result[0].status == "PASS"
         assert "daily" in result[0].status_extended
+
+    def test_policy_scoped_to_one_user_does_not_bound_the_tenant(self):
+        # A policy that reaches a single user leaves every other session
+        # unbounded, so the tenant has no bound at all.
+        result = run_check([policy("one-user", included_users=["user-id"])])
+
+        assert len(result) == 1
+        assert result[0].status == "FAIL"
+        assert result[0].resource_name == DOMAIN
+
+    def test_policy_scoped_to_one_application_does_not_bound_the_tenant(self):
+        result = run_check([policy("one-app", included_resources=["app-id"])])
+
+        assert len(result) == 1
+        assert result[0].status == "FAIL"
+
+    def test_tenant_wide_policy_alongside_a_scoped_one_passes(self):
+        result = run_check(
+            [
+                policy("one-user", included_users=["user-id"]),
+                policy("everyone"),
+            ]
+        )
+
+        assert len(result) == 1
+        assert result[0].status == "PASS"
+        assert "everyone" in result[0].status_extended

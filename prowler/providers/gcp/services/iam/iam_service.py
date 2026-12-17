@@ -122,31 +122,39 @@ class IAM(GCPService):
                 )
 
     def _get_providers_of_pool(self, project_id, pool_name):
-        providers = (
-            self.client.projects().locations().workloadIdentityPools().providers()
-        )
-        request = providers.list(parent=pool_name)
+        # Handled per pool, as the service does per project: an exception
+        # raised here would otherwise reach the caller's handler and take
+        # every later pool in the project down with this one.
+        try:
+            providers = (
+                self.client.projects().locations().workloadIdentityPools().providers()
+            )
+            request = providers.list(parent=pool_name)
 
-        while request is not None:
-            response = request.execute(num_retries=DEFAULT_RETRY_ATTEMPTS)
+            while request is not None:
+                response = request.execute(num_retries=DEFAULT_RETRY_ATTEMPTS)
 
-            for provider in response.get("workloadIdentityPoolProviders", []):
-                if provider.get("state") != "ACTIVE" or provider.get("disabled"):
-                    continue
+                for provider in response.get("workloadIdentityPoolProviders", []):
+                    if provider.get("state") != "ACTIVE" or provider.get("disabled"):
+                        continue
 
-                self.workload_identity_pool_providers.append(
-                    WorkloadIdentityPoolProvider(
-                        name=provider["name"].split("/")[-1],
-                        full_name=provider["name"],
-                        pool=pool_name.split("/")[-1],
-                        issuer=_issuer_of(provider),
-                        attribute_condition=provider.get("attributeCondition", ""),
-                        project_id=project_id,
+                    self.workload_identity_pool_providers.append(
+                        WorkloadIdentityPoolProvider(
+                            name=provider["name"].split("/")[-1],
+                            full_name=provider["name"],
+                            pool=pool_name.split("/")[-1],
+                            issuer=_issuer_of(provider),
+                            attribute_condition=provider.get("attributeCondition", ""),
+                            project_id=project_id,
+                        )
                     )
-                )
 
-            request = providers.list_next(
-                previous_request=request, previous_response=response
+                request = providers.list_next(
+                    previous_request=request, previous_response=response
+                )
+        except Exception as error:
+            logger.error(
+                f"{self.region} -- {error.__class__.__name__}[{error.__traceback__.tb_lineno}]: {error}"
             )
 
 

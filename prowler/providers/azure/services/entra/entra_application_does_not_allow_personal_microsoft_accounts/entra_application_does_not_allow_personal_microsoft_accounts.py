@@ -21,7 +21,20 @@ class entra_application_does_not_allow_personal_microsoft_accounts(Check):
                 )
                 report.subscription = f"Tenant: {tenant_domain}"
 
-                if application.sign_in_audience.lower() in PERSONAL_ACCOUNT_AUDIENCES:
+                audience = (application.sign_in_audience or "").lower()
+
+                if not audience:
+                    # The audience is the whole of what this check judges, so
+                    # without it the registration has not been assessed. Graph
+                    # omits signInAudience for some registrations, and calling
+                    # those organizational-only would report an app nobody
+                    # examined as safe.
+                    report.status = "MANUAL"
+                    report.status_extended = (
+                        f"Application {application.name} does not report a sign-in "
+                        f"audience; confirm which accounts it admits."
+                    )
+                elif audience in PERSONAL_ACCOUNT_AUDIENCES:
                     report.status = "FAIL"
                     report.status_extended = (
                         f"Application {application.name} accepts sign-ins from any "

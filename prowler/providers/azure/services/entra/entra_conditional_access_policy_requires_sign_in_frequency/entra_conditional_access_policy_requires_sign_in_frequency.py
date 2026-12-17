@@ -37,6 +37,16 @@ class entra_conditional_access_policy_requires_sign_in_frequency(Check):
                 if policy.state != "enabled":
                     continue
 
+                # A policy bounds the tenant only if it reaches every user and
+                # every cloud app. One scoped to a single user or application
+                # leaves every other session unbounded, so counting it would
+                # pass the tenant on the strength of one exception. "All" is the
+                # idiom the other conditional access checks match on.
+                if "All" not in policy.users.get(
+                    "include", []
+                ) or "All" not in policy.target_resources.get("include", []):
+                    continue
+
                 hours = policy.sign_in_frequency.hours()
 
                 if hours is not None and hours <= maximum_hours:
@@ -52,7 +62,8 @@ class entra_conditional_access_policy_requires_sign_in_frequency(Check):
                 report.status = "PASS"
                 report.status_extended = (
                     f"Conditional access policy {bounding_policy.name} requires "
-                    f"re-authentication at least every {maximum_hours} hours."
+                    f"re-authentication of all users at least every "
+                    f"{maximum_hours} hours."
                 )
             else:
                 report.resource_name = tenant_domain

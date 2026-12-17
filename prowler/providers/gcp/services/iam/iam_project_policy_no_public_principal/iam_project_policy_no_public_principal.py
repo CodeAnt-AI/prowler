@@ -47,24 +47,30 @@ class iam_project_policy_no_public_principal(Check):
             )
             findings.append(report)
 
-        for project_id in cloudresourcemanager_client.project_ids:
-            if project_id in public_projects:
+        # Only projects whose IAM policy was actually read can be called clean.
+        # cloudresourcemanager appends to this list once getIamPolicy succeeds,
+        # so a project whose fetch failed is absent from it and goes unreported
+        # - an empty binding list from a failed fetch is indistinguishable from
+        # a project that grants nothing, and reporting the two alike would call
+        # an uninspected project public-free.
+        for project in cloudresourcemanager_client.cloud_resource_manager_projects:
+            if project.id in public_projects:
                 continue
 
-            # Indexing projects[project_id] would raise KeyError for a project
-            # that is in project_ids but missing from the projects map, and a
-            # check that raises reports nothing at all - so one absent entry
-            # would cost every project its finding, not just this one.
+            # Indexing projects[project.id] would raise KeyError for a project
+            # missing from the projects map, and a check that raises reports
+            # nothing at all - so one absent entry would cost every project its
+            # finding, not just this one.
             report = Check_Report_GCP(
                 metadata=self.metadata(),
-                resource=cloudresourcemanager_client.projects.get(project_id) or {},
-                resource_id=project_id,
-                project_id=project_id,
+                resource=cloudresourcemanager_client.projects.get(project.id) or {},
+                resource_id=project.id,
+                project_id=project.id,
                 location=cloudresourcemanager_client.region,
             )
             report.status = "PASS"
             report.status_extended = (
-                f"Project {project_id} does not grant any role to allUsers or "
+                f"Project {project.id} does not grant any role to allUsers or "
                 f"allAuthenticatedUsers."
             )
             findings.append(report)

@@ -6,11 +6,23 @@ from tests.providers.gcp.gcp_fixtures import GCP_PROJECT_ID, set_mocked_gcp_prov
 CHECK_PATH = "prowler.providers.gcp.services.iam.iam_project_policy_no_public_principal.iam_project_policy_no_public_principal"
 
 
-def mocked_client(bindings, projects=None):
+def mocked_client(bindings, projects=None, inspected_project_ids=None):
+    from prowler.providers.gcp.services.cloudresourcemanager.cloudresourcemanager_service import (
+        Project as InspectedProject,
+    )
+
     cloudresourcemanager_client = mock.MagicMock()
     cloudresourcemanager_client.bindings = bindings
     cloudresourcemanager_client.project_ids = [GCP_PROJECT_ID]
     cloudresourcemanager_client.region = "global"
+    # Only projects whose IAM policy was read appear here, which is what the
+    # check iterates for its PASS branch.
+    cloudresourcemanager_client.cloud_resource_manager_projects = [
+        InspectedProject(id=project_id, audit_logging=False)
+        for project_id in (
+            [GCP_PROJECT_ID] if inspected_project_ids is None else inspected_project_ids
+        )
+    ]
     cloudresourcemanager_client.projects = (
         {
             GCP_PROJECT_ID: GCPProject(
@@ -27,8 +39,10 @@ def mocked_client(bindings, projects=None):
     return cloudresourcemanager_client
 
 
-def run_check(bindings, projects=None):
-    cloudresourcemanager_client = mocked_client(bindings, projects)
+def run_check(bindings, projects=None, inspected_project_ids=None):
+    cloudresourcemanager_client = mocked_client(
+        bindings, projects, inspected_project_ids
+    )
 
     with (
         mock.patch(
@@ -146,3 +160,12 @@ class Test_iam_project_policy_no_public_principal:
         assert len(result) == 1
         assert result[0].status == "FAIL"
         assert "allAuthenticatedUsers, allUsers" in result[0].status_extended
+
+    def test_project_whose_iam_policy_was_not_read_is_not_passed(self):
+        # A failed getIamPolicy leaves no bindings, which is indistinguishable
+        # from a project that grants nothing public. Such a project is absent
+        # from cloud_resource_manager_projects and must go unreported rather
+        # than be called clean.
+        result = run_check([], inspected_project_ids=[])
+
+        assert result == []

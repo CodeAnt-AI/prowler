@@ -71,3 +71,13 @@ class Test_entra_application_does_not_allow_personal_microsoft_accounts:
         result = run_check(["AzureADMyOrg", "AzureADandPersonalMicrosoftAccount"])
 
         assert [report.status for report in result] == ["PASS", "FAIL"]
+
+    def test_application_without_a_sign_in_audience_is_not_passed(self):
+        # Graph omits signInAudience for some registrations. The audience is
+        # what this check judges, so an app that reports none has not been
+        # assessed and must not read as organizational-only.
+        result = run_check([""])
+
+        assert len(result) == 1
+        assert result[0].status == "MANUAL"
+        assert "does not report a sign-in audience" in result[0].status_extended
