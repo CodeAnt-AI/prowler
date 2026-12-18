@@ -1,0 +1,36 @@
+{
+  "Provider": "azure",
+  "CheckID": "eventgrid_domain_not_publicly_accessible",
+  "CheckTitle": "Event Grid domain is not reachable from any internet address",
+  "CheckType": [],
+  "ServiceName": "eventgrid",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "microsoft.eventgrid/domains",
+  "ResourceGroup": "messaging",
+  "Description": "**Azure Event Grid domains** accept events from the internet unless **public network access** is `Disabled` or **inbound IP rules** limit the allowed sources. This check reads `publicNetworkAccess` and `inboundIpRules`, and treats rules that together cover every address as no restriction.",
+  "Risk": "A domain that accepts any internet address leaves the access key or token as the only barrier:\n- **Integrity**: forged events trigger downstream handlers and automation\n- **Availability**: floods of events consume quota and delay real ones\n- **Confidentiality**: the endpoint is open to scanning and key guessing",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/event-grid/configure-firewall"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az eventgrid domain update --resource-group <resource_group_name> --name <domain_name> --public-network-access disabled",
+      "NativeIaC": "```bicep\n// Close the public endpoint of an Event Grid domain\nresource domain 'Microsoft.EventGrid/domains@2025-02-15' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  properties: {\n    publicNetworkAccess: 'Disabled' // CRITICAL: only private endpoints reach the domain\n  }\n}\n```",
+      "Other": "1. In the Azure portal, open the Event Grid domain\n2. Select the Networking tab\n3. Under Public network access, select Disabled; or keep it enabled and add only the IP ranges that must publish\n4. Select Save",
+      "Terraform": "```hcl\nresource \"azurerm_eventgrid_domain\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n\n  public_network_access_enabled = false # CRITICAL: only private endpoints reach the domain\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set **public network access** to `Disabled` and publish through **Private Link**. If the public endpoint must stay on, add **inbound IP rules** for the specific ranges that publish events and avoid rules that cover every address.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": ""
+}

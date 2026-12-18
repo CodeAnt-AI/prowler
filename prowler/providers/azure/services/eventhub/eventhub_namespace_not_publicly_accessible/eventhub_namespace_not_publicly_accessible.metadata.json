@@ -1,0 +1,37 @@
+{
+  "Provider": "azure",
+  "CheckID": "eventhub_namespace_not_publicly_accessible",
+  "CheckTitle": "Event Hubs namespace is not reachable from any internet address",
+  "CheckType": [],
+  "ServiceName": "eventhub",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "microsoft.eventhub/namespaces",
+  "ResourceGroup": "messaging",
+  "Description": "**Azure Event Hubs namespaces** are reachable from the internet unless **public network access** is `Disabled` or `SecuredByPerimeter`, or the network rule set has default action `Deny` with at least one IP or virtual network rule and its IP rules do not cover every address. It reads `publicNetworkAccess` on the namespace and `defaultAction`, `ipRules` and `virtualNetworkRules` on its rule set.",
+  "Risk": "A namespace that accepts any internet address leaves the SAS key or token as the only barrier:\n- **Confidentiality**: a leaked key lets anyone read messages\n- **Integrity**: forged or replayed messages reach downstream consumers\n- **Availability**: floods and scans consume quota and throttle producers",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/event-hubs/event-hubs-ip-filtering",
+    "https://learn.microsoft.com/en-us/azure/templates/microsoft.eventhub/2024-01-01/namespaces/networkrulesets"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az eventhubs namespace update --resource-group <resource_group_name> --name <namespace_name> --public-network-access Disabled",
+      "NativeIaC": "```bicep\n// Close the public endpoint of a Event Hubs namespace\nresource namespace 'Microsoft.EventHub/namespaces@2024-01-01' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  sku: { name: 'Premium', tier: 'Premium' }\n  properties: {\n    publicNetworkAccess: 'Disabled' // CRITICAL: only private endpoints reach the namespace\n  }\n}\n```",
+      "Other": "1. In the Azure portal, open the Event Hubs namespace\n2. Under Settings, select Networking\n3. Under Public network access, select Disabled; or select Selected networks and add at least one IP firewall rule or virtual network\n4. Select Save",
+      "Terraform": "```hcl\nresource \"azurerm_eventhub_namespace\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n  sku                 = \"Premium\"\n\n  public_network_access_enabled = false # CRITICAL: only private endpoints reach the namespace\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set **public network access** to `Disabled` and connect through **Private Link**. If the public endpoint must stay on, set the network rule set default action to `Deny` and add the IP ranges and virtual networks each workload needs; a `Deny` default with no rules is not enforced.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "A namespace with public network access enabled gets no finding when its network rule set cannot be read, because its exposure is then unknown. Microsoft documents that a Deny default action without any IP or virtual network rule lets all traffic through, so that case fails. IP rules are combined before testing whether they cover every address. A Basic tier namespace whose rule set cannot be read fails, because that tier supports no IP firewall or virtual network rules."
+}

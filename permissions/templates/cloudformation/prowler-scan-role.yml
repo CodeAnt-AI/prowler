@@ -99,6 +99,11 @@ Resources:
                 Effect: Allow
                 Action:
                   - "account:Get*"
+                  - "aoss:BatchGetCollection"
+                  - "aoss:GetSecurityPolicy"
+                  - "aoss:ListCollections"
+                  - "aoss:ListSecurityPolicies"
+                  - "aoss:ListTagsForResource"
                   - "appstream:Describe*"
                   - "appstream:List*"
                   - "backup:List*"

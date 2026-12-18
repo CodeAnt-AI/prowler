@@ -1,0 +1,36 @@
+{
+  "Provider": "azure",
+  "CheckID": "eventgrid_domain_local_auth_disabled",
+  "CheckTitle": "Event Grid domain has local (access key and SAS) authentication disabled",
+  "CheckType": [],
+  "ServiceName": "eventgrid",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "medium",
+  "ResourceType": "microsoft.eventgrid/domains",
+  "ResourceGroup": "messaging",
+  "Description": "**Azure Event Grid domains** accept **access keys** and **SAS tokens** unless `disableLocalAuth` is `true`. With local authentication disabled, publishers must present a **Microsoft Entra ID** token.",
+  "Risk": "Access keys are long-lived shared secrets with no caller identity:\n- **Integrity**: a leaked key lets anyone publish forged events\n- **Accountability**: published events cannot be traced to a user or workload\n- **Control**: Conditional Access and role-based access control do not apply to keys",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/event-grid/authenticate-with-microsoft-entra-id"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az resource update --ids <domain_resource_id> --set properties.disableLocalAuth=true",
+      "NativeIaC": "```bicep\n// Require Microsoft Entra ID on an Event Grid domain\nresource domain 'Microsoft.EventGrid/domains@2025-02-15' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  properties: {\n    disableLocalAuth: true // CRITICAL: rejects access keys and SAS tokens\n  }\n}\n```",
+      "Other": "1. Move every publisher to Microsoft Entra ID authentication\n2. In the Azure portal, open the Event Grid domain\n3. Select the value shown under Local Authentication\n4. Select Disabled, then OK",
+      "Terraform": "```hcl\nresource \"azurerm_eventgrid_domain\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n\n  local_auth_enabled = false # CRITICAL: rejects access keys and SAS tokens\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `disableLocalAuth` to `true` and publish with **managed identities** or service principals through **Microsoft Entra ID**, granting the **EventGrid Data Sender** role instead of sharing keys.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": ""
+}

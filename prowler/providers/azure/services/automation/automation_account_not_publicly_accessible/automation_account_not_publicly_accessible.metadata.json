@@ -1,0 +1,36 @@
+{
+  "Provider": "azure",
+  "CheckID": "automation_account_not_publicly_accessible",
+  "CheckTitle": "Automation account has public network access disabled",
+  "CheckType": [],
+  "ServiceName": "automation",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "microsoft.automation/automationaccounts",
+  "ResourceGroup": "devops",
+  "Description": "**Azure Automation accounts** accept traffic from the internet on their **webhook** and **agent** endpoints unless `publicNetworkAccess` is `false`. This check reads that boolean; an account that does not set it is public. Automation accounts have no IP rules to narrow public access.",
+  "Risk": "A public Automation account lets anyone on the internet reach its webhook and hybrid worker endpoints:\n- **Integrity**: a leaked webhook URL starts runbooks that hold privileged identities\n- **Confidentiality**: registration keys can be tried from any network\n- **Availability**: repeated webhook calls consume job quota",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/automation/how-to/private-link-security"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az resource update --ids <automation_account_resource_id> --set properties.publicNetworkAccess=false",
+      "NativeIaC": "```bicep\n// Close the public endpoints of an Automation account\nresource account 'Microsoft.Automation/automationAccounts@2023-11-01' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  properties: {\n    sku: { name: 'Basic' }\n    publicNetworkAccess: false // CRITICAL: only private endpoints reach the account\n  }\n}\n```",
+      "Other": "1. In the Azure portal, open the Automation account\n2. Under Account Settings, select Network Isolation\n3. Set Public Network Access to No\n4. Select Save, then connect clients through a private endpoint",
+      "Terraform": "```hcl\nresource \"azurerm_automation_account\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n  sku_name            = \"Basic\"\n\n  public_network_access_enabled = false # CRITICAL: only private endpoints reach the account\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `publicNetworkAccess` to `false` and reach the account through **Private Link**. Treat webhook URLs as secrets and rotate them when they may have leaked.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": ""
+}

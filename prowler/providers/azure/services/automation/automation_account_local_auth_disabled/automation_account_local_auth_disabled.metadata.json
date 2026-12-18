@@ -1,0 +1,36 @@
+{
+  "Provider": "azure",
+  "CheckID": "automation_account_local_auth_disabled",
+  "CheckTitle": "Automation account has local (key-based) authentication disabled",
+  "CheckType": [],
+  "ServiceName": "automation",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "medium",
+  "ResourceType": "microsoft.automation/automationaccounts",
+  "ResourceGroup": "devops",
+  "Description": "**Azure Automation accounts** accept **key-based (non-Microsoft Entra ID) authentication** unless `disableLocalAuth` is `true`. With local authentication disabled, the service only accepts **Microsoft Entra ID** authentication.",
+  "Risk": "Account keys are long-lived shared secrets with no caller identity:\n- **Integrity**: a leaked key can be used against the account from any network until it is regenerated\n- **Accountability**: requests cannot be traced to a user or workload\n- **Control**: Conditional Access and role-based access control do not apply to keys",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/automation/disable-local-authentication"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az resource update --ids <automation_account_resource_id> --set properties.disableLocalAuth=true",
+      "NativeIaC": "```bicep\n// Require Microsoft Entra ID on an Automation account\nresource account 'Microsoft.Automation/automationAccounts@2023-11-01' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  properties: {\n    sku: { name: 'Basic' }\n    disableLocalAuth: true // CRITICAL: blocks requests that do not use Entra ID\n  }\n}\n```",
+      "Other": "1. Confirm that nothing depends on local authentication (webhook-started runbooks, source control auto sync and State Configuration stop working)\n2. Assign the built-in Azure Policy Configure Azure Automation account to disable local authentication, or set disableLocalAuth to true with the CLI command above\n3. Allow a few minutes for the change to take effect",
+      "Terraform": "```hcl\nresource \"azurerm_automation_account\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n  sku_name            = \"Basic\"\n\n  local_authentication_enabled = false # CRITICAL: blocks requests that do not use Entra ID\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `disableLocalAuth` to `true` and authenticate with **managed identities** through **Microsoft Entra ID**. Check first which features rely on local authentication, because webhooks and State Configuration stop working.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "identity-access"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": ""
+}

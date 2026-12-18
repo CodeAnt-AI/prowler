@@ -1,0 +1,37 @@
+{
+  "Provider": "azure",
+  "CheckID": "synapse_workspace_not_publicly_accessible",
+  "CheckTitle": "Synapse workspace is not reachable from any internet address",
+  "CheckType": [],
+  "ServiceName": "synapse",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "microsoft.synapse/workspaces",
+  "ResourceGroup": "analytics",
+  "Description": "**Azure Synapse workspaces** are reachable from the internet when **public network access** is enabled and their **IP firewall rules** span every IPv4 address (`0.0.0.0` to `255.255.255.255`), in one rule or several combined. This check reads `publicNetworkAccess` on the workspace and the start and end address of each firewall rule.",
+  "Risk": "A workspace that accepts any internet address exposes its SQL and development endpoints to everyone:\n- **Confidentiality**: stolen or guessed credentials give direct access to warehouse data\n- **Integrity**: pipelines, notebooks and tables can be changed\n- **Availability**: brute-force and scanning traffic reaches the endpoints",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/synapse-analytics/security/synapse-workspace-ip-firewall",
+    "https://learn.microsoft.com/en-us/azure/synapse-analytics/security/connectivity-settings"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az synapse workspace firewall-rule delete --name <firewall_rule_name> --workspace-name <workspace_name> --resource-group <resource_group_name>",
+      "NativeIaC": "```bicep\n// Allow one address range instead of every IPv4 address\nresource workspace 'Microsoft.Synapse/workspaces@2021-06-01' existing = {\n  name: '<example_resource_name>'\n}\n\nresource rule 'Microsoft.Synapse/workspaces/firewallRules@2021-06-01' = {\n  parent: workspace\n  name: '<example_resource_name>'\n  properties: {\n    startIpAddress: '<allowed_start_ip>' // CRITICAL: not 0.0.0.0\n    endIpAddress: '<allowed_end_ip>' // CRITICAL: not 255.255.255.255\n  }\n}\n```",
+      "Other": "1. In the Azure portal, open the Synapse workspace\n2. Select Networking from the left navigation\n3. Delete the firewall rules that cover 0.0.0.0 to 255.255.255.255 and add only the ranges that need access; or, on a workspace with a managed virtual network, set Public network access to Disabled\n4. Select Save",
+      "Terraform": "```hcl\n# Allow one address range instead of every IPv4 address\nresource \"azurerm_synapse_firewall_rule\" \"<example_resource_name>\" {\n  name                 = \"<example_resource_name>\"\n  synapse_workspace_id = \"<synapse_workspace_id>\"\n  start_ip_address     = \"<allowed_start_ip>\" # CRITICAL: not 0.0.0.0\n  end_ip_address       = \"<allowed_end_ip>\"   # CRITICAL: not 255.255.255.255\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Remove the **IP firewall rules** that span every address and allow only the ranges that need access. Where the workspace has a managed virtual network, set **public network access** to `Disabled` and connect through **private endpoints**.",
+      "Url": ""
+    }
+  },
+  "Categories": [
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "Rule ranges are combined before testing whether they span 0.0.0.0 to 255.255.255.255. A workspace with public network access enabled and no IP firewall rule passes: no public address is admitted. A workspace with public network access enabled gets no finding when its firewall rules cannot be fully read, because its exposure is then unknown."
+}
