@@ -1,0 +1,36 @@
+{
+  "Provider": "azure",
+  "CheckID": "eventhub_namespace_local_auth_disabled",
+  "CheckTitle": "Event Hubs namespace has local (SAS key) authentication disabled",
+  "CheckType": [],
+  "ServiceName": "eventhub",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "medium",
+  "ResourceType": "microsoft.eventhub/namespaces",
+  "ResourceGroup": "messaging",
+  "Description": "**Azure Event Hubs namespaces** accept **shared access signature (SAS) keys** unless `disableLocalAuth` is `true`. With local authentication disabled, every client must present a **Microsoft Entra ID** token.",
+  "Risk": "SAS keys are long-lived shared secrets with no caller identity:\n- **Confidentiality**: a leaked key grants access to the namespace until it is rotated\n- **Accountability**: requests cannot be traced to a user or workload\n- **Control**: Conditional Access and role-based access control do not apply to keys",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://learn.microsoft.com/en-us/azure/event-hubs/authenticate-shared-access-signature"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "az eventhubs namespace update --resource-group <resource_group_name> --name <namespace_name> --disable-local-auth true",
+      "NativeIaC": "```bicep\n// Require Microsoft Entra ID on a Event Hubs namespace\nresource namespace 'Microsoft.EventHub/namespaces@2024-01-01' = {\n  name: '<example_resource_name>'\n  location: '<location>'\n  sku: { name: 'Standard', tier: 'Standard' }\n  properties: {\n    disableLocalAuth: true // CRITICAL: rejects SAS keys, requires Entra ID tokens\n  }\n}\n```",
+      "Other": "1. Move every client to Microsoft Entra ID authentication\n2. In the Azure portal, open the Event Hubs namespace\n3. On the Overview page, select the value shown for Local Authentication\n4. Select Disabled, then OK",
+      "Terraform": "```hcl\nresource \"azurerm_eventhub_namespace\" \"<example_resource_name>\" {\n  name                = \"<example_resource_name>\"\n  location            = \"<location>\"\n  resource_group_name = \"<example_resource_name>\"\n  sku                 = \"Standard\"\n\n  local_authentication_enabled = false # CRITICAL: rejects SAS keys, requires Entra ID tokens\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `disableLocalAuth` to `true` and authenticate with **managed identities** or service principals through **Microsoft Entra ID**. Grant least-privilege data roles instead of sharing keys.",
+      "Url": "https://hub.prowler.com/check/eventhub_namespace_local_auth_disabled"
+    }
+  },
+  "Categories": [
+    "identity-access"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": ""
+}

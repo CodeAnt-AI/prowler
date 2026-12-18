@@ -1,0 +1,40 @@
+{
+  "Provider": "aws",
+  "CheckID": "opensearchserverless_collection_not_publicly_accessible",
+  "CheckTitle": "Amazon OpenSearch Serverless collection is not publicly accessible",
+  "CheckType": [
+    "Software and Configuration Checks/AWS Security Best Practices/Network Reachability",
+    "Effects/Data Exposure",
+    "TTPs/Initial Access"
+  ],
+  "ServiceName": "opensearchserverless",
+  "SubServiceName": "",
+  "ResourceIdTemplate": "",
+  "Severity": "high",
+  "ResourceType": "Other",
+  "ResourceGroup": "database",
+  "Description": "**Amazon OpenSearch Serverless collections** are assessed for **public network access** through the network policies whose rules match them. A collection is exposed when a matching rule, for its OpenSearch API or OpenSearch Dashboards endpoint, sits in a block that sets `AllowFromPublic` to `true`.",
+  "Risk": "A collection reachable from public networks leaves IAM and data access policies as the only barrier:\n- **Confidentiality**: stolen credentials or a permissive data access policy expose indexed and vector data\n- **Integrity**: the same access allows unauthorized writes and deletions\n- **Defense in depth**: the network layer no longer limits who can try",
+  "RelatedUrl": "",
+  "AdditionalURLs": [
+    "https://docs.aws.amazon.com/opensearch-service/latest/developerguide/serverless-network.html"
+  ],
+  "Remediation": {
+    "Code": {
+      "CLI": "aws opensearchserverless update-security-policy --type network --name <POLICY_NAME> --policy-version <POLICY_VERSION> --policy file://<UPDATED_POLICY_JSON>",
+      "NativeIaC": "```yaml\n# CloudFormation: network policy that only allows access from a VPC endpoint\nResources:\n  <example_resource_name>:\n    Type: AWS::OpenSearchServerless::SecurityPolicy\n    Properties:\n      Name: <example_resource_name>\n      Type: network\n      # critical: AllowFromPublic false removes access from public networks\n      Policy: >-\n        [{\"Rules\":[{\"ResourceType\":\"collection\",\"Resource\":[\"collection/<COLLECTION_NAME>\"]},{\"ResourceType\":\"dashboard\",\"Resource\":[\"collection/<COLLECTION_NAME>\"]}],\"AllowFromPublic\":false,\"SourceVPCEs\":[\"<VPC_ENDPOINT_ID>\"]}]\n```",
+      "Other": "1. Get the policy and its version: `aws opensearchserverless get-security-policy --type network --name <POLICY_NAME>`\n2. In every block whose rules match the collection, set `AllowFromPublic` to `false` and list the allowed `SourceVPCEs` or `SourceServices`\n3. Apply the edited document with `update-security-policy`, passing the `policyVersion` you retrieved\n4. Repeat for every network policy that matches the collection: a public rule overrides private ones",
+      "Terraform": "```hcl\n# Network policy that only allows access from a VPC endpoint\nresource \"aws_opensearchserverless_security_policy\" \"<example_resource_name>\" {\n  name = \"<example_resource_name>\"\n  type = \"network\"\n  policy = jsonencode([{\n    Rules = [\n      { ResourceType = \"collection\", Resource = [\"collection/<COLLECTION_NAME>\"] },\n      { ResourceType = \"dashboard\", Resource = [\"collection/<COLLECTION_NAME>\"] }\n    ]\n    AllowFromPublic = false # critical: removes access from public networks\n    SourceVPCEs     = [\"<VPC_ENDPOINT_ID>\"]\n  }])\n}\n```"
+    },
+    "Recommendation": {
+      "Text": "Set `AllowFromPublic` to `false` in every network policy rule that matches the collection, for both the OpenSearch API and OpenSearch Dashboards endpoints, and allow only the **VPC endpoints** or AWS services that need access. Keep data access policies least-privilege.",
+      "Url": "https://hub.prowler.com/check/opensearchserverless_collection_not_publicly_accessible"
+    }
+  },
+  "Categories": [
+    "internet-exposed"
+  ],
+  "DependsOn": [],
+  "RelatedTo": [],
+  "Notes": "A collection gets no finding when the network policies of its region could not all be read and no public rule was found, because its exposure is then unknown. Reading them needs aoss:ListCollections, aoss:BatchGetCollection, aoss:ListSecurityPolicies, aoss:GetSecurityPolicy and aoss:ListTagsForResource."
+}
