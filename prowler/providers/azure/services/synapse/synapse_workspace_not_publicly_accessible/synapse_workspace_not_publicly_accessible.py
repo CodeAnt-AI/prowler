@@ -51,8 +51,8 @@ class synapse_workspace_not_publicly_accessible(Check):
         every rule is refused. A workspace without rules therefore passes.
 
         A workspace with public network access open whose firewall rules could
-        not be fully read gets no finding, unless the rules that were read
-        already span the whole IPv4 space: its exposure is unknown.
+        not be fully read gets no finding: its exposure is unknown. The service
+        keeps no rules from a listing it could not read in full.
 
         Returns:
             One finding per workspace whose exposure could be read.

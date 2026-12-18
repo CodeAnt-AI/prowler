@@ -9,7 +9,7 @@
   "Severity": "high",
   "ResourceType": "microsoft.servicebus/namespaces",
   "ResourceGroup": "messaging",
-  "Description": "**Azure Service Bus namespaces** are reachable from the internet unless **public network access** is `Disabled`, or the network rule set has default action `Deny` with at least one IP or virtual network rule and its IP rules do not cover every address. This check reads `publicNetworkAccess` on the namespace and `defaultAction`, `ipRules` and `virtualNetworkRules` on its rule set.",
+  "Description": "**Azure Service Bus namespaces** are reachable from the internet unless **public network access** is `Disabled` or `SecuredByPerimeter`, or the network rule set has default action `Deny` with at least one IP or virtual network rule and its IP rules do not cover every address. It reads `publicNetworkAccess` on the namespace and `defaultAction`, `ipRules` and `virtualNetworkRules` on its rule set.",
   "Risk": "A namespace that accepts any internet address leaves the SAS key or token as the only barrier:\n- **Confidentiality**: a leaked key lets anyone read messages\n- **Integrity**: forged or replayed messages reach downstream consumers\n- **Availability**: floods and scans consume quota and throttle producers",
   "RelatedUrl": "",
   "AdditionalURLs": [
