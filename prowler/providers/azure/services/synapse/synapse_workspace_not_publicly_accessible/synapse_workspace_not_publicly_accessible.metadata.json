@@ -25,7 +25,7 @@
     },
     "Recommendation": {
       "Text": "Remove the **IP firewall rules** that span every address and allow only the ranges that need access. Where the workspace has a managed virtual network, set **public network access** to `Disabled` and connect through **private endpoints**.",
-      "Url": "https://hub.prowler.com/check/synapse_workspace_not_publicly_accessible"
+      "Url": ""
     }
   },
   "Categories": [

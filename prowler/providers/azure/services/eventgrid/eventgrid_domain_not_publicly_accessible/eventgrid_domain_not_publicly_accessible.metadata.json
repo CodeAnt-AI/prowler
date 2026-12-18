@@ -24,7 +24,7 @@
     },
     "Recommendation": {
       "Text": "Set **public network access** to `Disabled` and publish through **Private Link**. If the public endpoint must stay on, add **inbound IP rules** for the specific ranges that publish events and avoid rules that cover every address.",
-      "Url": "https://hub.prowler.com/check/eventgrid_domain_not_publicly_accessible"
+      "Url": ""
     }
   },
   "Categories": [

@@ -28,7 +28,7 @@
     },
     "Recommendation": {
       "Text": "Set `AllowFromPublic` to `false` in every network policy rule that matches the collection, for both the OpenSearch API and OpenSearch Dashboards endpoints, and allow only the **VPC endpoints** or AWS services that need access. Keep data access policies least-privilege.",
-      "Url": "https://hub.prowler.com/check/opensearchserverless_collection_not_publicly_accessible"
+      "Url": ""
     }
   },
   "Categories": [

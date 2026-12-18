@@ -24,7 +24,7 @@
     },
     "Recommendation": {
       "Text": "Set `disableLocalAuth` to `true` and authenticate with **managed identities** or service principals through **Microsoft Entra ID**. Grant least-privilege data roles instead of sharing keys.",
-      "Url": "https://hub.prowler.com/check/eventhub_namespace_local_auth_disabled"
+      "Url": ""
     }
   },
   "Categories": [

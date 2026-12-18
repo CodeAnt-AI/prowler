@@ -24,7 +24,7 @@
     },
     "Recommendation": {
       "Text": "Set `disableLocalAuth` to `true` and publish with **managed identities** or service principals through **Microsoft Entra ID**, granting the **EventGrid Data Sender** role instead of sharing keys.",
-      "Url": "https://hub.prowler.com/check/eventgrid_domain_local_auth_disabled"
+      "Url": ""
     }
   },
   "Categories": [

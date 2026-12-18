@@ -24,7 +24,7 @@
     },
     "Recommendation": {
       "Text": "Set `publicNetworkAccess` to `false` and reach the account through **Private Link**. Treat webhook URLs as secrets and rotate them when they may have leaked.",
-      "Url": "https://hub.prowler.com/check/automation_account_not_publicly_accessible"
+      "Url": ""
     }
   },
   "Categories": [

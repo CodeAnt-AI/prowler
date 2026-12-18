@@ -24,7 +24,7 @@
     },
     "Recommendation": {
       "Text": "Set `disableLocalAuth` to `true` and authenticate with **managed identities** through **Microsoft Entra ID**. Check first which features rely on local authentication, because webhooks and State Configuration stop working.",
-      "Url": "https://hub.prowler.com/check/automation_account_local_auth_disabled"
+      "Url": ""
     }
   },
   "Categories": [

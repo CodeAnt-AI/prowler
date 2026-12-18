@@ -25,7 +25,7 @@
     },
     "Recommendation": {
       "Text": "Set **public network access** to `Disabled` and connect through **Private Link**. If the public endpoint must stay on, set the network rule set default action to `Deny` and add the IP ranges and virtual networks each workload needs; a `Deny` default with no rules is not enforced.",
-      "Url": "https://hub.prowler.com/check/eventhub_namespace_not_publicly_accessible"
+      "Url": ""
     }
   },
   "Categories": [
